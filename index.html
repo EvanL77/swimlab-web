@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SwimLab AI — Web</title>
+<style>
+  :root {
+    color-scheme: light;
+    --blue: #007aff;
+    --red: #ff3b30;
+    --green: #34c759;
+    --gray-bg: #f2f2f7;
+    --border: #d1d1d6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 20px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    max-width: 640px;
+    margin-inline: auto;
+    color: #1c1c1e;
+    background: white;
+  }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 20px; margin: 0 0 12px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  button, label.file-button {
+    font: inherit;
+    font-weight: 600;
+    padding: 10px 16px;
+    border-radius: 10px;
+    border: none;
+    cursor: pointer;
+  }
+  .primary { background: var(--blue); color: white; }
+  .secondary { background: var(--gray-bg); color: var(--blue); border: 1px solid var(--border); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  input[type="file"] { display: none; }
+  section { margin-top: 20px; }
+  .card {
+    background: var(--gray-bg);
+    border-radius: 8px;
+    padding: 14px;
+  }
+  .error {
+    background: #fdecea;
+    color: var(--red);
+    border-radius: 8px;
+    padding: 12px;
+  }
+  progress { width: 100%; height: 10px; }
+  .progress-label { font-size: 13px; color: #636366; margin-top: 4px; }
+  .video-wrap {
+    position: relative;
+    width: 100%;
+    background: black;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  video { display: block; width: 100%; height: auto; }
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  td { padding: 6px 0; }
+  td.value { text-align: right; font-variant-numeric: tabular-nums; }
+  .filename { font-size: 14px; color: #636366; }
+</style>
+</head>
+<body>
+  <h1>SwimLab AI</h1>
+  <div class="filename">Browser-based pose tracking</div>
+
+  <section class="row">
+    <label class="file-button secondary" for="fileInput">Choose Video</label>
+    <input type="file" id="fileInput" accept="video/*" />
+    <span id="fileName" class="filename"></span>
+    <button id="runBtn" class="primary" disabled>Run Tracking</button>
+    <button id="cancelBtn" class="secondary" style="display:none">Cancel</button>
+  </section>
+
+  <section id="errorSection" style="display:none">
+    <div class="error" id="errorText"></div>
+  </section>
+
+  <section id="progressSection" style="display:none">
+    <progress id="progressBar" value="0" max="1"></progress>
+    <div class="progress-label" id="progressLabel"></div>
+  </section>
+
+  <section id="playbackSection" style="display:none">
+    <h2>Skeleton Overlay</h2>
+    <div class="video-wrap">
+      <video id="video" muted playsinline></video>
+      <canvas id="overlay"></canvas>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="playBtn" class="secondary">Play</button>
+      <button id="pauseBtn" class="secondary">Pause</button>
+      <span class="progress-label" id="timeLabel" style="margin-left:auto"></span>
+    </div>
+  </section>
+
+  <section id="reportSection" style="display:none">
+    <h2>Tracking Quality</h2>
+    <div class="card">
+      <table>
+        <tr><td>Pose detected</td><td class="value" id="qPose"></td></tr>
+        <tr><td>Left wrist confidence</td><td class="value" id="qLeftPct"></td></tr>
+        <tr><td>Right wrist confidence</td><td class="value" id="qRightPct"></td></tr>
+        <tr><td>Longest left gap</td><td class="value" id="qLeftGap"></td></tr>
+        <tr><td>Longest right gap</td><td class="value" id="qRightGap"></td></tr>
+      </table>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="exportBtn" class="secondary">Export landmarks.json</button>
+    </div>
+  </section>
+
+  <section id="emptySection">
+    <div class="card">
+      Choose a side-view swim clip to extract MediaPipe body-pose landmarks.
+      <div class="progress-label">This tool validates pose-tracking quality and overlay alignment in your browser.</div>
+    </div>
+  </section>
+
+<script type="module">
+import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest";
+
+// Stable names used in the exported landmarks.json file.
+const LANDMARK_INDEX = {
+  nose: 0,
+  l_shoulder: 11,
+  r_shoulder: 12,
+  l_elbow: 13,
+  r_elbow: 14,
+  l_wrist: 15,
+  r_wrist: 16,
+  l_hip: 23,
+  r_hip: 24,
+};
+
+const CONNECTIONS = [
+  ["l_shoulder", "r_shoulder"],
+  ["l_shoulder", "l_elbow"],
+  ["l_elbow", "l_wrist"],
+  ["r_shoulder", "r_elbow"],
+  ["r_elbow", "r_wrist"],
+  ["l_shoulder", "l_hip"],
+  ["r_shoulder", "r_hip"],
+  ["l_hip", "r_hip"],
+];
+
+const CONFIDENCE_THRESHOLD = 0.5;
+const DRAW_THRESHOLD = 0.1;
+const SAMPLE_FPS = 25; // fixed sampling rate for frame stepping (source fps varies by browser support)
+
+const MODEL_URL =
+  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task";
+const WASM_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm";
+
+const el = (id) => document.getElementById(id);
+const fileInput = el("fileInput");
+const fileName = el("fileName");
+const runBtn = el("runBtn");
+const cancelBtn = el("cancelBtn");
+const errorSection = el("errorSection");
+const errorText = el("errorText");
+const progressSection = el("progressSection");
+const progressBar = el("progressBar");
+const progressLabel = el("progressLabel");
+const playbackSection = el("playbackSection");
+const video = el("video");
+const overlay = el("overlay");
+const playBtn = el("playBtn");
+const pauseBtn = el("pauseBtn");
+const timeLabel = el("timeLabel");
+const reportSection = el("reportSection");
+const emptySection = el("emptySection");
+const exportBtn = el("exportBtn");
+
+let landmarker = null;
+let objectUrl = null;
+let frames = []; // [{ tMS, landmarks: { name: {x,y,visibility} } | null }]
+let playbackRAF = null;      // draw-loop handle, cancelled when playback restarts
+let playbackResize = null;   // resize listener, removed when playback restarts
+let cancelRequested = false;
+let lastResult = null; // { videoName, fps, width, height, frames }
+
+function showError(message) {
+  errorText.textContent = message;
+  errorSection.style.display = "block";
+}
+function clearError() {
+  errorSection.style.display = "none";
+}
+
+async function initLandmarker() {
+  const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
+  landmarker = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: MODEL_URL },
+    runningMode: "VIDEO",
+    numPoses: 1,
+  });
+}
+const landmarkerReady = initLandmarker().catch((err) => {
+  showError("Failed to load MediaPipe model: " + err.message);
+});
+
+function resetForNewVideo(label) {
+  clearError();
+  frames = [];
+  lastResult = null;
+  reportSection.style.display = "none";
+  playbackSection.style.display = "none";
+  emptySection.style.display = "block";
+  fileName.textContent = label;
+  // Stays disabled until metadata actually loads (see waitForMetadata below) —
+  // video.duration is unreliable before then, which previously let Run Tracking
+  // silently no-op (NaN duration -> a 0-iteration loop -> no frames, no error).
+  runBtn.disabled = true;
+}
+
+function waitForMetadata(label) {
+  const onReady = () => {
+    if (fileName.textContent === label) runBtn.disabled = false;
+  };
+  const onError = () => {
+    if (fileName.textContent === label) {
+      showError(`Could not load "${label}" — the file may be missing, unsupported, or still downloading.`);
+    }
+  };
+  video.addEventListener("loadedmetadata", onReady, { once: true });
+  video.addEventListener("error", onError, { once: true });
+}
+
+fileInput.addEventListener("change", () => {
+  const file = fileInput.files[0];
+  if (!file) return;
+  resetForNewVideo(file.name);
+  waitForMetadata(file.name);
+
+  if (objectUrl) URL.revokeObjectURL(objectUrl);
+  objectUrl = URL.createObjectURL(file);
+  video.src = objectUrl;
+});
+
+function seekTo(time) {
+  // `seeked` fires once the browser has committed to the new time, but the
+  // frame at that time isn't guaranteed to be decoded and paintable yet —
+  // reading it immediately can hand detectForVideo a stale/partial frame,
+  // which is invisible in a single spot-check but compounds badly over
+  // hundreds of rapid seeks. requestVideoFrameCallback fires only once a
+  // frame is actually ready to read, so prefer it; fall back to `seeked`
+  // (with a paint-settle delay) for browsers that lack it (e.g. older Safari).
+  if ("requestVideoFrameCallback" in video) {
+    return new Promise((resolve) => {
+      video.requestVideoFrameCallback(() => resolve());
+      video.currentTime = time;
+    });
+  }
+  return new Promise((resolve) => {
+    const onSeeked = () => {
+      video.removeEventListener("seeked", onSeeked);
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+    };
+    video.addEventListener("seeked", onSeeked);
+    video.currentTime = time;
+  });
+}
+
+function landmarksFromResult(result) {
+  if (!result.landmarks || result.landmarks.length === 0) return null;
+  const points = result.landmarks[0];
+  const out = {};
+  for (const [name, idx] of Object.entries(LANDMARK_INDEX)) {
+    const p = points[idx];
+    if (!p) continue;
+    out[name] = { x: p.x, y: p.y, visibility: p.visibility ?? 0 };
+  }
+  return out;
+}
+
+let isRunning = false;
+
+async function runTracking() {
+  // Must be checked and set synchronously, before any `await` — the button
+  // disabling below happens too late to prevent re-entry on its own, since
+  // `await landmarkerReady` yields to the event loop even when already
+  // resolved. A second overlapping run against the same `landmarker` graph
+  // corrupts its internal frame-timestamp counter (each run starts counting
+  // from 0 again while the other is mid-flight), which MediaPipe surfaces as
+  // an opaque "Packet timestamp mismatch" exception with no recovery but a
+  // page reload.
+  if (isRunning) return;
+  isRunning = true;
+  try {
+    await runTrackingInner();
+  } finally {
+    isRunning = false;
+  }
+}
+
+async function runTrackingInner() {
+  await landmarkerReady;
+  if (!landmarker) {
+    showError("MediaPipe model is not ready yet.");
+    return;
+  }
+
+  clearError();
+  frames = [];
+  cancelRequested = false;
+  runBtn.disabled = true;
+  fileInput.disabled = true;
+  cancelBtn.style.display = "inline-block";
+  progressSection.style.display = "block";
+  reportSection.style.display = "none";
+  playbackSection.style.display = "none";
+
+  const duration = video.duration;
+  const dt = 1 / SAMPLE_FPS;
+  const totalSteps = Math.max(1, Math.ceil(duration / dt));
+  video.pause();
+
+  try {
+    for (let i = 0; i < totalSteps; i++) {
+      if (cancelRequested) break;
+      const t = Math.min(i * dt, duration);
+      await seekTo(t);
+
+      const tMS = Math.round(t * 1000);
+      const result = landmarker.detectForVideo(video, tMS);
+      frames.push({ tMS, landmarks: landmarksFromResult(result) });
+
+      progressBar.value = (i + 1) / totalSteps;
+      progressLabel.textContent = `${i + 1} / ${totalSteps} frames`;
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  } catch (err) {
+    showError("Tracking failed: " + err.message + " — reload the page and try again.");
+    progressSection.style.display = "none";
+    cancelBtn.style.display = "none";
+    runBtn.disabled = false;
+    fileInput.disabled = false;
+    return;
+  }
+
+  progressSection.style.display = "none";
+  cancelBtn.style.display = "none";
+  runBtn.disabled = false;
+  fileInput.disabled = false;
+
+  if (cancelRequested || frames.length === 0) return;
+
+  lastResult = {
+    videoName: fileName.textContent || "video",
+    fps: SAMPLE_FPS,
+    width: video.videoWidth,
+    height: video.videoHeight,
+    frames,
+  };
+
+  showReport(lastResult);
+  setupPlayback(lastResult);
+}
+
+function computeQualityReport({ frames, fps }) {
+  const poseFrames = frames.filter((f) => f.landmarks !== null).length;
+  const posePercent = (poseFrames * 100) / Math.max(frames.length, 1);
+
+  function wristQuality(name) {
+    const tracked = frames.map((f) => {
+      const lm = f.landmarks?.[name];
+      return !!lm && lm.visibility > CONFIDENCE_THRESHOLD;
+    });
+    const trackedCount = tracked.filter(Boolean).length;
+    const trackedPercent = (trackedCount * 100) / Math.max(frames.length, 1);
+
+    let longestGap = 0;
+    let currentGap = 0;
+    for (const isTracked of tracked) {
+      if (isTracked) {
+        currentGap = 0;
+      } else {
+        currentGap += 1;
+        longestGap = Math.max(longestGap, currentGap);
+      }
+    }
+    return { trackedPercent, longestGapSeconds: longestGap / Math.max(fps, 1) };
+  }
+
+  return {
+    poseDetectedPercent: posePercent,
+    leftWrist: wristQuality("l_wrist"),
+    rightWrist: wristQuality("r_wrist"),
+  };
+}
+
+function showReport(result) {
+  const report = computeQualityReport(result);
+  el("qPose").textContent = `${report.poseDetectedPercent.toFixed(0)}%`;
+  el("qLeftPct").textContent = `${report.leftWrist.trackedPercent.toFixed(0)}%`;
+  el("qRightPct").textContent = `${report.rightWrist.trackedPercent.toFixed(0)}%`;
+  el("qLeftGap").textContent = `${report.leftWrist.longestGapSeconds.toFixed(2)}s`;
+  el("qRightGap").textContent = `${report.rightWrist.longestGapSeconds.toFixed(2)}s`;
+  reportSection.style.display = "block";
+  emptySection.style.display = "none";
+}
+
+function frameAt(result, time) {
+  if (result.frames.length === 0) return null;
+  const targetMS = Math.round(time * 1000);
+  let best = result.frames[0];
+  let bestDiff = Math.abs(best.tMS - targetMS);
+  for (const f of result.frames) {
+    const diff = Math.abs(f.tMS - targetMS);
+    if (diff < bestDiff) {
+      best = f;
+      bestDiff = diff;
+    }
+  }
+  return best;
+}
+
+function setupPlayback(result) {
+  playbackSection.style.display = "block";
+  video.currentTime = 0;
+
+  // a previous run may still own a draw loop and resize listener on this canvas
+  if (playbackRAF !== null) cancelAnimationFrame(playbackRAF);
+  if (playbackResize) window.removeEventListener("resize", playbackResize);
+
+  playbackResize = function resizeCanvas() {
+    overlay.width = video.clientWidth;
+    overlay.height = video.clientHeight;
+  };
+  playbackResize();
+  window.addEventListener("resize", playbackResize);
+
+  const ctx = overlay.getContext("2d");
+
+  function draw() {
+    ctx.clearRect(0, 0, overlay.width, overlay.height);
+    const frame = frameAt(result, video.currentTime);
+    const landmarks = frame?.landmarks;
+    if (landmarks) {
+      ctx.strokeStyle = "#34c759";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      for (const [a, b] of CONNECTIONS) {
+        const pa = landmarks[a];
+        const pb = landmarks[b];
+        if (!pa || !pb || pa.visibility <= DRAW_THRESHOLD || pb.visibility <= DRAW_THRESHOLD) continue;
+        ctx.moveTo(pa.x * overlay.width, pa.y * overlay.height);
+        ctx.lineTo(pb.x * overlay.width, pb.y * overlay.height);
+      }
+      ctx.stroke();
+
+      for (const [name, p] of Object.entries(landmarks)) {
+        if (p.visibility <= DRAW_THRESHOLD) continue;
+        const isWrist = name === "l_wrist" || name === "r_wrist";
+        ctx.fillStyle = isWrist ? "#ff3b30" : "#32ade6";
+        const r = isWrist ? 5 : 4;
+        ctx.beginPath();
+        ctx.arc(p.x * overlay.width, p.y * overlay.height, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    timeLabel.textContent = `${video.currentTime.toFixed(2)}s`;
+    playbackRAF = requestAnimationFrame(draw);
+  }
+  playbackRAF = requestAnimationFrame(draw);
+}
+
+runBtn.addEventListener("click", runTracking);
+cancelBtn.addEventListener("click", () => {
+  cancelRequested = true;
+});
+playBtn.addEventListener("click", () => video.play());
+pauseBtn.addEventListener("click", () => video.pause());
+
+exportBtn.addEventListener("click", () => {
+  if (!lastResult) return;
+  const payload = {
+    video: lastResult.videoName,
+    fps: lastResult.fps,
+    width: lastResult.width,
+    height: lastResult.height,
+    model: "MediaPipe-Web",
+    frames: lastResult.frames.map((f) => ({ t_ms: f.tMS, landmarks: f.landmarks })),
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "landmarks.json";
+  a.click();
+  URL.revokeObjectURL(url);
+});
+</script>
+</body>
+</html>
