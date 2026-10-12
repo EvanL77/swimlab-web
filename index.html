@@ -60,13 +60,28 @@
     overflow: hidden;
   }
   video { display: block; width: 100%; height: auto; }
-  canvas {
+  .video-wrap canvas {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     pointer-events: none;
   }
+  #signalChart {
+    display: block;
+    width: 100%;
+    height: 150px;
+    margin-top: 10px;
+    background: var(--gray-bg);
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: #636366; margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .headline { font-size: 17px; margin-bottom: 6px; }
+  .headline strong { font-size: 40px; font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .note { font-size: 13px; color: #636366; margin-top: 8px; }
+  .note.warn { color: #c93400; }
   table { width: 100%; border-collapse: collapse; font-size: 15px; }
   td { padding: 6px 0; }
   td.value { text-align: right; font-variant-numeric: tabular-nums; }
@@ -105,6 +120,27 @@
       <button id="pauseBtn" class="secondary">Pause</button>
       <span class="progress-label" id="timeLabel" style="margin-left:auto"></span>
     </div>
+    <canvas id="signalChart" aria-label="Wrist depth over time with detected strokes; click to seek"></canvas>
+    <div class="legend">
+      <span><i style="background:#007aff"></i>Left wrist</span>
+      <span><i style="background:#ff9500"></i>Right wrist</span>
+      <span><i style="background:#ff3b30"></i>Stroke</span>
+      <span><i style="background:#c7c7cc"></i>Outside active swim</span>
+    </div>
+  </section>
+
+  <section id="strokeSection" style="display:none">
+    <h2>Stroke Count</h2>
+    <div class="card">
+      <div class="headline"><strong id="sCount"></strong>strokes</div>
+      <table>
+        <tr><td>Stroke rate</td><td class="value" id="sRate"></td></tr>
+        <tr><td>Time per stroke</td><td class="value" id="sInterval"></td></tr>
+        <tr><td>Active swim window</td><td class="value" id="sWindow"></td></tr>
+        <tr><td>Rhythm strength</td><td class="value" id="sStrength"></td></tr>
+      </table>
+      <div class="note" id="sNote"></div>
+    </div>
   </section>
 
   <section id="reportSection" style="display:none">
@@ -112,11 +148,15 @@
     <div class="card">
       <table>
         <tr><td>Pose detected</td><td class="value" id="qPose"></td></tr>
-        <tr><td>Left wrist confidence</td><td class="value" id="qLeftPct"></td></tr>
-        <tr><td>Right wrist confidence</td><td class="value" id="qRightPct"></td></tr>
+        <tr><td>Left wrist tracked</td><td class="value" id="qLeftPct"></td></tr>
+        <tr><td>Right wrist tracked</td><td class="value" id="qRightPct"></td></tr>
         <tr><td>Longest left gap</td><td class="value" id="qLeftGap"></td></tr>
         <tr><td>Longest right gap</td><td class="value" id="qRightGap"></td></tr>
       </table>
+      <div class="note">
+        Measured over the active swim. Wrist rows are the share of frames with a pose
+        where that wrist, and the torso it is measured against, were clear enough to use.
+      </div>
     </div>
     <div class="row" style="margin-top:10px">
       <button id="exportBtn" class="secondary">Export landmarks.json</button>
@@ -130,8 +170,502 @@
     </div>
   </section>
 
+<script id="analysis">
+// Stroke counting over raw MediaPipe landmark frames.
+//
+// A JavaScript port of the frozen Phase 0 analysis pipeline (Python
+// `validate_pose.py`, mirrored by the Swift `AnalysisEngine`). The two apps
+// share the documented landmark schema and this algorithm's contract, not
+// code: test/analysis.test.mjs replays the Phase 0 fixtures through this
+// script and requires every intermediate stage to match the Python oracle
+// within 1e-6, plus count ±1 / rate ±3% / period ±0.1% / exact cycle regime.
+// It lives inline rather than in its own file so index.html keeps working
+// when opened straight from disk, where the browser won't load a sibling
+// file; the tests read it out of this tag (test/load-analysis.mjs).
+//
+// Signal: per wrist, (wrist_y - mid_shoulder_y) / torso_length, NaN when the
+// wrist or any shoulder/hip has visibility <= 0.5. Pipeline order is part of
+// the contract — cropping to the active window before peak detection changes
+// the global std, the prominence, and therefore the count:
+//   1. build both raw wrist signals
+//   2. detect the active-swim window from their raw combination
+//   3. interpolate (<0.5 s) and smooth (Savitzky-Golay) each full-length signal
+//   4. estimate the period on the active slice only
+//   5. find peaks on the full smoothed signal, then keep those in the window
+//   6. merge both wrists' peaks within 0.35 × period (MediaPipe swaps L/R
+//      labels as the body rolls, so both signals can fire on one stroke)
+//   7. if events are > 1.8 s apart and the rhythm is clearly periodic, they
+//      are whole arm cycles from one cleanly tracked arm: each counts as 2.
+const SwimLabAnalysis = (() => {
+  "use strict";
+
+  const ANALYSIS_CONFIG = Object.freeze({
+    visibilityThreshold: 0.5,
+    maxInterpolationGapS: 0.5,
+    smoothWindowS: 0.3,
+    savgolPolyorder: 2,
+    prominenceStdFraction: 0.5,
+    minPeriodS: 0.4,
+    maxPeriodS: 5.0,
+    periodicityMinAc: 0.25,
+    cycleMaxStrokeS: 1.8,
+    activeWindowS: 1.5,
+  });
+
+  // The Phase 0 gate's tracking criteria (signed off 2026-07-07), measured over
+  // the active window: pose found in enough frames, and the better-tracked wrist
+  // usable in enough of those with no long dropout. Footage that misses them
+  // loses strokes inside the gaps; it decides trust, never the count itself.
+  const TRACKING_GATE = Object.freeze({
+    minPosePct: 60,
+    minBestWristPct: 80,
+    maxBestWristGapS: 1.0,
+  });
+
+  const WRISTS = ["l_wrist", "r_wrist"];
+  const TORSO = ["l_shoulder", "r_shoulder", "l_hip", "r_hip"];
+
+  // ------------------------------------------------------------ numeric helpers
+
+  // Python's round(): ties go to the even neighbour. Math.round would turn
+  // e.g. 12.5 frames into 13 where the oracle has 12.
+  function roundHalfEven(x) {
+    const r = Math.round(x);
+    return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
+  }
+
+  function mean(values) {
+    let sum = 0;
+    for (const v of values) sum += v;
+    return sum / values.length;
+  }
+
+  // Population std (NumPy's default ddof=0).
+  function std(values) {
+    const m = mean(values);
+    let sum = 0;
+    for (const v of values) sum += (v - m) * (v - m);
+    return Math.sqrt(sum / values.length);
+  }
+
+  function median(values) {
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = sorted.length >> 1;
+    return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+  }
+
+  // Iterates maximal runs where predicate(i) holds, as [start, endExclusive).
+  function* runs(length, predicate) {
+    let i = 0;
+    while (i < length) {
+      if (!predicate(i)) {
+        i += 1;
+        continue;
+      }
+      const start = i;
+      while (i < length && predicate(i)) i += 1;
+      yield [start, i];
+    }
+  }
+
+  // ------------------------------------------------------------- signal stages
+
+  function buildSignal(frames, wrist, config = ANALYSIS_CONFIG) {
+    const threshold = config.visibilityThreshold;
+    return frames.map(({ landmarks: lm }) => {
+      if (!lm) return NaN;
+      const w = lm[wrist];
+      if (!w || !(w.visibility > threshold)) return NaN;
+      if (TORSO.some((name) => !lm[name] || !(lm[name].visibility > threshold))) return NaN;
+      const { l_shoulder: ls, r_shoulder: rs, l_hip: lh, r_hip: rh } = lm;
+      const torso = (Math.hypot(ls.x - lh.x, ls.y - lh.y) + Math.hypot(rs.x - rh.x, rs.y - rh.y)) / 2;
+      if (torso < 1e-6) return NaN;
+      return (w.y - (ls.y + rs.y) / 2) / torso;
+    });
+  }
+
+  // np.nanmean across the two wrists: NaN only where both are missing.
+  function combineRaw(left, right) {
+    return left.map((l, i) => {
+      const r = right[i];
+      if (Number.isNaN(l)) return r;
+      if (Number.isNaN(r)) return l;
+      return (l + r) / 2;
+    });
+  }
+
+  // Longest run where the rolling std shows periodic motion. Inactive lulls
+  // shorter than the interpolation limit (and bounded on both sides) are
+  // bridged first, so a momentary lull cannot split one swim bout.
+  function detectActiveWindow(signal, fps, config = ANALYSIS_CONFIG) {
+    const n = signal.length;
+    const valid = signal.filter((v) => !Number.isNaN(v));
+    const fillValue = valid.length ? mean(valid) : 0;
+    const filled = signal.map((v) => (Number.isNaN(v) ? fillValue : v));
+    const w = Math.max(3, Math.trunc(config.activeWindowS * fps));
+    if (n <= w) return [0, n];
+
+    const half = w >> 1;
+    const threshold = 0.3 * std(filled);
+    const active = filled.map(
+      (_, i) => std(filled.slice(Math.max(0, i - half), Math.min(n, i + half))) > threshold,
+    );
+    if (!active.some(Boolean)) return [0, n];
+
+    const maxGap = roundHalfEven(config.maxInterpolationGapS * fps);
+    for (const [s, e] of runs(n, (i) => !active[i])) {
+      if (e - s < maxGap && s > 0 && e < n) active.fill(true, s, e);
+    }
+
+    let best = [0, 0];
+    for (const [s, e] of runs(n, (i) => active[i])) {
+      if (e - s > best[1] - best[0]) best = [s, e];
+    }
+    return best[1] > best[0] ? best : [0, n];
+  }
+
+  // Linearly fills NaN runs shorter than the gap limit that have a valid sample
+  // on both sides. Longer gaps stay NaN and are reported as [start, end).
+  function interpolateShortGaps(signal, fps, config = ANALYSIS_CONFIG) {
+    const out = [...signal];
+    const maxGap = roundHalfEven(config.maxInterpolationGapS * fps);
+    const excluded = [];
+    for (const [s, e] of runs(out.length, (i) => Number.isNaN(out[i]))) {
+      if (e - s < maxGap && s > 0 && e < out.length) {
+        const left = out[s - 1];
+        const right = out[e];
+        const span = e - (s - 1);
+        for (let i = s; i < e; i++) out[i] = left + ((i - (s - 1)) / span) * (right - left);
+      } else {
+        excluded.push([s, e]);
+      }
+    }
+    return { signal: out, excluded };
+  }
+
+  function savgolWindowFrames(fps, config = ANALYSIS_CONFIG) {
+    let window = Math.max(config.savgolPolyorder + 1, roundHalfEven(config.smoothWindowS * fps));
+    if (window % 2 === 0) window += 1;
+    return window;
+  }
+
+  // Solves a small linear system by Gaussian elimination with partial pivoting.
+  function solve(matrix, rhs) {
+    const a = matrix.map((row) => [...row]);
+    const b = [...rhs];
+    const n = b.length;
+    for (let col = 0; col < n; col++) {
+      let pivot = col;
+      for (let r = col + 1; r < n; r++) if (Math.abs(a[r][col]) > Math.abs(a[pivot][col])) pivot = r;
+      if (Math.abs(a[pivot][col]) <= Number.EPSILON) return null;
+      [a[pivot], a[col]] = [a[col], a[pivot]];
+      [b[pivot], b[col]] = [b[col], b[pivot]];
+      for (let r = col + 1; r < n; r++) {
+        const factor = a[r][col] / a[col][col];
+        if (factor === 0) continue;
+        for (let c = col; c < n; c++) a[r][c] -= factor * a[col][c];
+        b[r] -= factor * b[col];
+      }
+    }
+    const x = new Array(n).fill(0);
+    for (let r = n - 1; r >= 0; r--) {
+      let rem = b[r];
+      for (let c = r + 1; c < n; c++) rem -= a[r][c] * x[c];
+      x[r] = rem / a[r][r];
+    }
+    return x;
+  }
+
+  // Least-squares polynomial through `samples`, evaluated at x = 0 where the
+  // first sample sits at x = xOffset.
+  function polyValueAtZero(samples, xOffset, order) {
+    const dim = order + 1;
+    const normal = Array.from({ length: dim }, () => new Array(dim).fill(0));
+    const rhs = new Array(dim).fill(0);
+    const powers = new Array(2 * order + 1);
+    samples.forEach((sample, k) => {
+      const x = xOffset + k;
+      powers[0] = 1;
+      for (let p = 1; p < powers.length; p++) powers[p] = powers[p - 1] * x;
+      for (let r = 0; r < dim; r++) {
+        rhs[r] += powers[r] * sample;
+        for (let c = 0; c < dim; c++) normal[r][c] += powers[r + c];
+      }
+    });
+    return solve(normal, rhs)?.[0] ?? null;
+  }
+
+  // scipy.signal.savgol_filter(..., mode="interp"): edge samples evaluate the
+  // fit over the first/last complete window instead of padding.
+  function savgolSegment(segment, window, order) {
+    const half = window >> 1;
+    return segment.map((value, i) => {
+      let start = i - half;
+      if (i < half) start = 0;
+      else if (i >= segment.length - half) start = segment.length - window;
+      const fitted = polyValueAtZero(segment.slice(start, start + window), start - i, order);
+      return fitted ?? value;
+    });
+  }
+
+  // Savitzky-Golay per contiguous valid segment; segments shorter than the
+  // window pass through unchanged.
+  function smooth(signal, fps, config = ANALYSIS_CONFIG) {
+    const window = savgolWindowFrames(fps, config);
+    const out = new Array(signal.length).fill(NaN);
+    for (const [s, e] of runs(signal.length, (i) => !Number.isNaN(signal[i]))) {
+      const segment = signal.slice(s, e);
+      const smoothed = segment.length >= window ? savgolSegment(segment, window, config.savgolPolyorder) : segment;
+      for (let i = s; i < e; i++) out[i] = smoothed[i - s];
+    }
+    return out;
+  }
+
+  // --------------------------------------------------------------------- peaks
+
+  // Bare scipy find_peaks: strict maxima, with flat tops reported at their
+  // (floor) midpoint. Endpoints are never peaks.
+  function localMaxima(values) {
+    const peaks = [];
+    let i = 1;
+    while (i < values.length - 1) {
+      if (!(values[i] > values[i - 1])) {
+        i += 1;
+        continue;
+      }
+      let edge = i;
+      while (edge + 1 < values.length && values[edge + 1] === values[i]) edge += 1;
+      if (edge < values.length - 1 && values[edge] > values[edge + 1]) peaks.push((i + edge) >> 1);
+      i = edge + 1;
+    }
+    return peaks;
+  }
+
+  // Topographic prominence with no wlen limit: walk outward until a strictly
+  // higher sample, take the higher of the two basin minima.
+  function prominence(values, peak) {
+    const h = values[peak];
+    let leftMin = h;
+    for (let i = peak; i >= 0 && values[i] <= h; i--) leftMin = Math.min(leftMin, values[i]);
+    let rightMin = h;
+    for (let i = peak; i < values.length && values[i] <= h; i++) rightMin = Math.min(rightMin, values[i]);
+    return h - Math.max(leftMin, rightMin);
+  }
+
+  // scipy find_peaks with `distance` then `prominence`, in that order. Distance
+  // keeps peaks greedily by height; equal-height conflicts (which SciPy leaves
+  // to an unstable sort) resolve rightmost-first, matching the Swift engine.
+  function findPeaks(values, { minProminence, minDistance }) {
+    const byPriority = localMaxima(values).sort((a, b) => values[b] - values[a] || b - a);
+    const kept = [];
+    for (const p of byPriority) {
+      if (kept.every((q) => Math.abs(p - q) >= minDistance)) kept.push(p);
+    }
+    return kept.sort((a, b) => a - b).filter((p) => prominence(values, p) >= minProminence);
+  }
+
+  // -------------------------------------------------------------------- period
+
+  // Dominant period in frames via autocorrelation, returning [period, strength].
+  // Valid samples are deliberately COMPACTED into one vector first, so lags
+  // across long gaps count retained samples, not elapsed frames. Per-segment
+  // estimation looks more correct and was tried: argmax over independently
+  // normalized segments favours short noisy fragments and regressed 2 of 3
+  // fixtures. Don't "fix" this without re-scoring against the fixtures.
+  function dominantPeriodFrames(signal, fps, config = ANALYSIS_CONFIG) {
+    const values = signal.filter(Number.isFinite);
+    if (values.length < Math.trunc(2 * config.minPeriodS * fps)) return [null, 0];
+    const m = mean(values);
+    const x = values.map((v) => v - m);
+    if (x.every((v) => Math.abs(v) <= 1e-8)) return [null, 0];
+
+    const ac = new Float64Array(x.length);
+    for (let lag = 0; lag < x.length; lag++) {
+      let sum = 0;
+      for (let i = 0; i < x.length - lag; i++) sum += x[i] * x[i + lag];
+      ac[lag] = sum;
+    }
+    const zero = ac[0];
+    for (let i = 0; i < ac.length; i++) ac[i] /= zero;
+
+    const lo = Math.max(1, Math.trunc(config.minPeriodS * fps));
+    const hi = Math.min(ac.length - 1, Math.trunc(config.maxPeriodS * fps));
+    if (hi <= lo) return [null, 0];
+    const peaks = localMaxima(Array.from(ac.subarray(lo, hi))).map((p) => p + lo);
+    if (peaks.length === 0) return [null, 0];
+    let best = peaks[0];
+    for (const p of peaks) if (ac[p] > ac[best]) best = p; // first occurrence wins ties
+    return [best, ac[best]];
+  }
+
+  // ------------------------------------------------------------------ analysis
+
+  /**
+   * @param {{tMS: number, landmarks: object|null}[]} frames strictly increasing tMS
+   * @param {number} fps sampling rate of `frames`
+   * @returns stroke count and rate, the merged stroke events, and a per-stage
+   *   trace (signals, peaks, period) for display and fixture comparison.
+   */
+  function analyzeStrokes(frames, fps, config = ANALYSIS_CONFIG) {
+    if (frames.length === 0) throw new Error("There are no pose frames to analyze.");
+    if (!(fps > 0) || !Number.isFinite(fps)) throw new Error("Frame rate must be finite and positive.");
+    for (let i = 1; i < frames.length; i++) {
+      if (!(frames[i].tMS > frames[i - 1].tMS)) throw new Error(`Frame ${i} timestamp is not strictly increasing.`);
+    }
+
+    const raw = {};
+    for (const w of WRISTS) raw[w] = buildSignal(frames, w, config);
+    const combinedRaw = combineRaw(raw.l_wrist, raw.r_wrist);
+    const [a0, a1] = detectActiveWindow(combinedRaw, fps, config);
+
+    const wrists = {};
+    for (const w of WRISTS) {
+      const { signal: filled, excluded } = interpolateShortGaps(raw[w], fps, config);
+      const smoothed = smooth(filled, fps, config);
+      const [periodFrames, acStrength] = dominantPeriodFrames(smoothed.slice(a0, a1), fps, config);
+      wrists[w] = { raw: raw[w], filled, smoothed, excluded, periodFrames, acStrength };
+    }
+
+    // Strongest per-wrist estimate, not the median: one wrist's autocorrelation
+    // is often broken by gaps while the other's is usable. Left wins ties.
+    let periodWrist = null;
+    for (const w of WRISTS) {
+      if (wrists[w].periodFrames === null) continue;
+      if (periodWrist === null || wrists[w].acStrength > wrists[periodWrist].acStrength) periodWrist = w;
+    }
+    const period = periodWrist ? wrists[periodWrist].periodFrames : null;
+    const acStrength = periodWrist ? wrists[periodWrist].acStrength : 0;
+
+    const allPeaks = [];
+    for (const w of WRISTS) {
+      const t = wrists[w];
+      const valid = t.smoothed.filter(Number.isFinite);
+      t.candidatePeaks = [];
+      t.peaks = [];
+      if (valid.length === 0) continue;
+      const fillValue = mean(valid);
+      t.signalStd = std(valid);
+      t.prominence = config.prominenceStdFraction * t.signalStd;
+      t.distanceFrames = period ? Math.max(1, Math.trunc(0.7 * period)) : Math.max(1, Math.trunc(0.5 * fps));
+      t.candidatePeaks = findPeaks(
+        t.smoothed.map((v) => (Number.isFinite(v) ? v : fillValue)),
+        { minProminence: t.prominence, minDistance: t.distanceFrames },
+      );
+      t.peaks = t.candidatePeaks.filter((p) => Number.isFinite(t.smoothed[p]) && p >= a0 && p < a1);
+      for (const p of t.peaks) allPeaks.push({ wrist: w, frameIndex: p, tMS: frames[p].tMS });
+    }
+    allPeaks.sort((a, b) => a.tMS - b.tMS || (a.wrist === b.wrist ? 0 : a.wrist === "l_wrist" ? -1 : 1) || a.frameIndex - b.frameIndex);
+
+    // One physical stroke can fire both wrist signals (label swaps): peaks
+    // within the tolerance of an event's first peak join that event.
+    const dedupTolS = period ? 0.35 * (period / fps) : 0.4;
+    const groups = [];
+    for (const peak of allPeaks) {
+      const anchor = groups.at(-1)?.[0];
+      if (anchor && (peak.tMS - anchor.tMS) / 1000 <= dedupTolS) groups.at(-1).push(peak);
+      else groups.push([peak]);
+    }
+
+    const eventIntervalsS = groups.slice(1).map((g, i) => (g[0].tMS - groups[i][0].tMS) / 1000);
+    let acceptedIntervalsS = [];
+    let observedIntervalS = null;
+    let cycleRegime = false;
+    if (groups.length >= 3) {
+      // Intervals > 2× median span an excluded gap or a missed stroke.
+      const med = median(eventIntervalsS);
+      acceptedIntervalsS = eventIntervalsS.filter((v) => v < 2 * med);
+      if (acceptedIntervalsS.length) {
+        observedIntervalS = median(acceptedIntervalsS);
+        // Only infer whole arm cycles from a trustworthy rhythm — on junk
+        // footage, sparse noise events can also land ~2 s apart.
+        cycleRegime = observedIntervalS > config.cycleMaxStrokeS && acStrength >= config.periodicityMinAc;
+      }
+    }
+
+    const contribution = cycleRegime ? 2 : 1;
+    const strokeIntervalS = observedIntervalS === null ? null : cycleRegime ? observedIntervalS / 2 : observedIntervalS;
+    const poseFramesInActiveWindow = frames.slice(a0, a1).filter((f) => f.landmarks !== null).length;
+
+    // Tracking coverage as the Phase 0 validator reports it: a wrist counts as
+    // tracked where its signal is valid, as a share of pose frames.
+    const coverage = {};
+    for (const w of WRISTS) {
+      const active = raw[w].slice(a0, a1);
+      let gap = 0;
+      let run = 0;
+      for (const v of active) {
+        run = Number.isFinite(v) ? 0 : run + 1;
+        gap = Math.max(gap, run);
+      }
+      coverage[w] = {
+        pctOfPose: (100 * active.filter(Number.isFinite).length) / Math.max(1, poseFramesInActiveWindow),
+        longestGapS: gap / fps,
+      };
+    }
+    const bestWrist = coverage.l_wrist.pctOfPose >= coverage.r_wrist.pctOfPose ? "l_wrist" : "r_wrist";
+    const posePct = (100 * poseFramesInActiveWindow) / Math.max(1, a1 - a0);
+    const { pctOfPose: bestWristPct, longestGapS: bestWristGapS } = coverage[bestWrist];
+
+    return {
+      strokeCount: groups.length * contribution,
+      rateSpm: strokeIntervalS ? 60 / strokeIntervalS : null,
+      strokeIntervalS,
+      cycleRegime,
+      periodS: period === null ? null : period / fps,
+      periodicityStrength: acStrength,
+      periodic: period !== null && acStrength >= config.periodicityMinAc,
+      activeWindow: {
+        start: a0,
+        endExclusive: a1,
+        startMS: frames[a0].tMS,
+        endMS: frames[Math.min(a1, frames.length - 1)].tMS,
+      },
+      poseFramesInActiveWindow,
+      tracking: {
+        posePct,
+        bestWrist,
+        bestWristPct,
+        bestWristGapS,
+        coverage,
+        ok:
+          posePct >= TRACKING_GATE.minPosePct &&
+          bestWristPct >= TRACKING_GATE.minBestWristPct &&
+          bestWristGapS <= TRACKING_GATE.maxBestWristGapS,
+      },
+      rawPeakCount: allPeaks.length,
+      events: groups.map((peaks) => ({ tMS: peaks[0].tMS, contribution, peaks })),
+      trace: {
+        combinedRaw,
+        wrists,
+        periodWrist,
+        periodFrames: period,
+        dedupTolS,
+        allPeaks,
+        eventIntervalsS,
+        acceptedIntervalsS,
+        observedIntervalS,
+      },
+    };
+  }
+
+  return Object.freeze({
+    ANALYSIS_CONFIG,
+    TRACKING_GATE,
+    buildSignal,
+    detectActiveWindow,
+    interpolateShortGaps,
+    savgolWindowFrames,
+    smooth,
+    findPeaks,
+    dominantPeriodFrames,
+    analyzeStrokes,
+  });
+})();
+</script>
+
 <script type="module">
 import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1";
+const { TRACKING_GATE, analyzeStrokes } = SwimLabAnalysis;
 
 // Stable names used in the exported landmarks.json file.
 const LANDMARK_INDEX = {
@@ -157,7 +691,6 @@ const CONNECTIONS = [
   ["l_hip", "r_hip"],
 ];
 
-const CONFIDENCE_THRESHOLD = 0.5;
 const DRAW_THRESHOLD = 0.1;
 const SAMPLE_FPS = 25; // fixed sampling rate for frame stepping (source fps varies by browser support)
 
@@ -184,6 +717,8 @@ const timeLabel = el("timeLabel");
 const reportSection = el("reportSection");
 const emptySection = el("emptySection");
 const exportBtn = el("exportBtn");
+const strokeSection = el("strokeSection");
+const signalChart = el("signalChart");
 
 let landmarker = null;
 let objectUrl = null;
@@ -191,7 +726,7 @@ let frames = []; // [{ tMS, landmarks: { name: {x,y,visibility} } | null }]
 let playbackRAF = null;      // draw-loop handle, cancelled when playback restarts
 let playbackResize = null;   // resize listener, removed when playback restarts
 let cancelRequested = false;
-let lastResult = null; // { videoName, fps, width, height, frames }
+let lastResult = null; // { videoName, fps, width, height, frames, strokes }
 
 function showError(message) {
   errorText.textContent = message;
@@ -201,13 +736,21 @@ function clearError() {
   errorSection.style.display = "none";
 }
 
-async function initLandmarker() {
-  const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
-  landmarker = await PoseLandmarker.createFromOptions(vision, {
+let vision = null;
+let landmarkerFresh = false; // false once a run has fed the landmarker timestamps
+
+function createLandmarker() {
+  return PoseLandmarker.createFromOptions(vision, {
     baseOptions: { modelAssetPath: MODEL_URL },
     runningMode: "VIDEO",
     numPoses: 1,
   });
+}
+
+async function initLandmarker() {
+  vision = await FilesetResolver.forVisionTasks(WASM_BASE);
+  landmarker = await createLandmarker();
+  landmarkerFresh = true;
 }
 const landmarkerReady = initLandmarker().catch((err) => {
   showError("Failed to load MediaPipe model: " + err.message);
@@ -218,6 +761,7 @@ function resetForNewVideo(label) {
   frames = [];
   lastResult = null;
   reportSection.style.display = "none";
+  strokeSection.style.display = "none";
   playbackSection.style.display = "none";
   emptySection.style.display = "block";
   fileName.textContent = label;
@@ -293,11 +837,8 @@ async function runTracking() {
   // Must be checked and set synchronously, before any `await` — the button
   // disabling below happens too late to prevent re-entry on its own, since
   // `await landmarkerReady` yields to the event loop even when already
-  // resolved. A second overlapping run against the same `landmarker` graph
-  // corrupts its internal frame-timestamp counter (each run starts counting
-  // from 0 again while the other is mid-flight), which MediaPipe surfaces as
-  // an opaque "Packet timestamp mismatch" exception with no recovery but a
-  // page reload.
+  // resolved. A second overlapping run would close and replace the
+  // `landmarker` the first run is still feeding frames to.
   if (isRunning) return;
   isRunning = true;
   try {
@@ -309,7 +850,7 @@ async function runTracking() {
 
 async function runTrackingInner() {
   await landmarkerReady;
-  if (!landmarker) {
+  if (!vision) {
     showError("MediaPipe model is not ready yet.");
     return;
   }
@@ -322,7 +863,31 @@ async function runTrackingInner() {
   cancelBtn.style.display = "inline-block";
   progressSection.style.display = "block";
   reportSection.style.display = "none";
+  strokeSection.style.display = "none";
   playbackSection.style.display = "none";
+
+  // VIDEO mode requires timestamps to keep increasing for the landmarker's
+  // whole lifetime, but every run starts again at 0 ms, so reusing it for a
+  // second video (or a re-run) fails with "Packet timestamp mismatch". Give
+  // each later run a fresh landmarker: the state a page reload would give it.
+  // Controls are already disabled, so the video can't change meanwhile.
+  if (!landmarkerFresh) {
+    progressBar.value = 0;
+    progressLabel.textContent = "Preparing tracker…";
+    landmarker?.close();
+    landmarker = null;
+    try {
+      landmarker = await createLandmarker();
+    } catch (err) {
+      showError("Failed to load MediaPipe model: " + err.message);
+      progressSection.style.display = "none";
+      cancelBtn.style.display = "none";
+      runBtn.disabled = false;
+      fileInput.disabled = false;
+      return;
+    }
+  }
+  landmarkerFresh = false;
 
   const duration = video.duration;
   const dt = 1 / SAMPLE_FPS;
@@ -344,7 +909,7 @@ async function runTrackingInner() {
       await new Promise((r) => setTimeout(r, 0));
     }
   } catch (err) {
-    showError("Tracking failed: " + err.message + " — reload the page and try again.");
+    showError("Tracking failed: " + err.message + " — try running it again.");
     progressSection.style.display = "none";
     cancelBtn.style.display = "none";
     runBtn.disabled = false;
@@ -365,51 +930,149 @@ async function runTrackingInner() {
     width: video.videoWidth,
     height: video.videoHeight,
     frames,
+    strokes: analyzeStrokes(frames, SAMPLE_FPS),
   };
 
+  showStrokes(lastResult.strokes);
   showReport(lastResult);
   setupPlayback(lastResult);
 }
 
-function computeQualityReport({ frames, fps }) {
-  const poseFrames = frames.filter((f) => f.landmarks !== null).length;
-  const posePercent = (poseFrames * 100) / Math.max(frames.length, 1);
+function showStrokes(s) {
+  const fmtS = (ms) => `${(ms / 1000).toFixed(1)}s`;
+  el("sCount").textContent = s.strokeCount;
+  el("sRate").textContent = s.rateSpm ? `${s.rateSpm.toFixed(0)} strokes/min` : "—";
+  el("sInterval").textContent = s.strokeIntervalS ? `${s.strokeIntervalS.toFixed(2)}s` : "—";
+  el("sWindow").textContent = `${fmtS(s.activeWindow.startMS)} – ${fmtS(s.activeWindow.endMS)}`;
+  el("sStrength").textContent = s.periodS ? s.periodicityStrength.toFixed(2) : "none found";
 
-  function wristQuality(name) {
-    const tracked = frames.map((f) => {
-      const lm = f.landmarks?.[name];
-      return !!lm && lm.visibility > CONFIDENCE_THRESHOLD;
-    });
-    const trackedCount = tracked.filter(Boolean).length;
-    const trackedPercent = (trackedCount * 100) / Math.max(frames.length, 1);
-
-    let longestGap = 0;
-    let currentGap = 0;
-    for (const isTracked of tracked) {
-      if (isTracked) {
-        currentGap = 0;
-      } else {
-        currentGap += 1;
-        longestGap = Math.max(longestGap, currentGap);
-      }
-    }
-    return { trackedPercent, longestGapSeconds: longestGap / Math.max(fps, 1) };
+  // Counting convention: every hand entry is one stroke, both arms.
+  const notes = ["Each hand entry counts as one stroke."];
+  if (s.cycleRegime) {
+    notes.push("Only one arm was tracked cleanly, so each full arm cycle counts as 2 strokes.");
   }
 
-  return {
-    poseDetectedPercent: posePercent,
-    leftWrist: wristQuality("l_wrist"),
-    rightWrist: wristQuality("r_wrist"),
-  };
+  // Strokes inside tracking gaps are never seen, so patchy tracking means a
+  // likely undercount. Thresholds are the Phase 0 gate's (see TRACKING_GATE).
+  const t = s.tracking;
+  const gaps = [];
+  if (t.posePct < TRACKING_GATE.minPosePct) {
+    gaps.push(`the swimmer was found in only ${t.posePct.toFixed(0)}% of the swim`);
+  }
+  if (t.bestWristPct < TRACKING_GATE.minBestWristPct) {
+    gaps.push(`the clearest wrist was tracked in only ${t.bestWristPct.toFixed(0)}% of frames with the swimmer`);
+  }
+  if (t.bestWristGapS > TRACKING_GATE.maxBestWristGapS) {
+    gaps.push(`it was lost for up to ${t.bestWristGapS.toFixed(1)}s at a time`);
+  }
+  if (gaps.length) {
+    notes.push(`Tracking was patchy (${gaps.join("; ")}), so strokes may be missing from this count.`);
+  }
+  if (!s.periodic) {
+    notes.push("The wrist rhythm is weak, so this count is unreliable.");
+  } else if (s.events.length < 3) {
+    notes.push("Too few strokes in the active window to measure a rate.");
+  }
+  const warn = gaps.length > 0 || !s.periodic || s.events.length < 3;
+  if (warn) notes.push("A steady side view with the swimmer large in frame works best.");
+  const note = el("sNote");
+  note.textContent = notes.join(" ");
+  note.classList.toggle("warn", warn);
+  strokeSection.style.display = "block";
 }
 
+// Stroke count at a playback time, summing each event's contribution
+// (2 per event in cycle regime).
+function strokesBefore(strokes, timeMS) {
+  let n = 0;
+  for (const e of strokes.events) if (e.tMS <= timeMS) n += e.contribution;
+  return n;
+}
+
+// Wrist depth below the shoulders (torso lengths) for both wrists, with the
+// active window and each counted stroke marked. Up = deeper, so each stroke
+// is a peak. Returns a time->x mapping so clicks can seek.
+function drawSignalChart(ctx, w, h, result, currentS) {
+  const { frames, strokes } = result;
+  const durationMS = Math.max(frames.at(-1).tMS, 1);
+  const pad = { l: 6, r: 6, t: 16, b: 6 };
+  const x = (ms) => pad.l + (ms / durationMS) * (w - pad.l - pad.r);
+
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const name of ["l_wrist", "r_wrist"]) {
+    for (const v of strokes.trace.wrists[name].smoothed) {
+      if (Number.isFinite(v)) {
+        lo = Math.min(lo, v);
+        hi = Math.max(hi, v);
+      }
+    }
+  }
+  if (!Number.isFinite(lo)) [lo, hi] = [0, 1];
+  if (hi - lo < 1e-6) hi = lo + 1;
+  const y = (v) => pad.t + (1 - (v - lo) / (hi - lo)) * (h - pad.t - pad.b);
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = "rgba(142,142,147,0.22)";
+  const { startMS, endMS } = strokes.activeWindow;
+  ctx.fillRect(x(0), 0, x(startMS) - x(0), h);
+  ctx.fillRect(x(endMS), 0, x(durationMS) - x(endMS), h);
+
+  ctx.strokeStyle = "#ff3b30";
+  ctx.fillStyle = "#ff3b30";
+  ctx.lineWidth = 1;
+  ctx.font = "10px -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  let counted = 0;
+  for (const e of strokes.events) {
+    counted += e.contribution;
+    ctx.beginPath();
+    ctx.moveTo(x(e.tMS), pad.t);
+    ctx.lineTo(x(e.tMS), h);
+    ctx.stroke();
+    ctx.fillText(e.contribution === 2 ? `${counted - 1}-${counted}` : `${counted}`, x(e.tMS), 11);
+  }
+
+  ctx.lineWidth = 1.75;
+  for (const [name, color] of [["l_wrist", "#007aff"], ["r_wrist", "#ff9500"]]) {
+    const signal = strokes.trace.wrists[name].smoothed;
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    let penDown = false;
+    signal.forEach((v, i) => {
+      if (!Number.isFinite(v)) {
+        penDown = false;
+        return;
+      }
+      const px = x(frames[i].tMS);
+      const py = y(v);
+      if (penDown) ctx.lineTo(px, py);
+      else ctx.moveTo(px, py);
+      penDown = true;
+    });
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = "#1c1c1e";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x(currentS * 1000), 0);
+  ctx.lineTo(x(currentS * 1000), h);
+  ctx.stroke();
+
+  return (px) => ((px - pad.l) / (w - pad.l - pad.r)) * (durationMS / 1000);
+}
+
+// The same measures the stroke card's tracking warning quotes (the Phase 0
+// gate's definitions), so the two can't disagree.
 function showReport(result) {
-  const report = computeQualityReport(result);
-  el("qPose").textContent = `${report.poseDetectedPercent.toFixed(0)}%`;
-  el("qLeftPct").textContent = `${report.leftWrist.trackedPercent.toFixed(0)}%`;
-  el("qRightPct").textContent = `${report.rightWrist.trackedPercent.toFixed(0)}%`;
-  el("qLeftGap").textContent = `${report.leftWrist.longestGapSeconds.toFixed(2)}s`;
-  el("qRightGap").textContent = `${report.rightWrist.longestGapSeconds.toFixed(2)}s`;
+  const { posePct, coverage } = result.strokes.tracking;
+  el("qPose").textContent = `${posePct.toFixed(0)}%`;
+  el("qLeftPct").textContent = `${coverage.l_wrist.pctOfPose.toFixed(0)}%`;
+  el("qRightPct").textContent = `${coverage.r_wrist.pctOfPose.toFixed(0)}%`;
+  el("qLeftGap").textContent = `${coverage.l_wrist.longestGapS.toFixed(2)}s`;
+  el("qRightGap").textContent = `${coverage.r_wrist.longestGapS.toFixed(2)}s`;
   reportSection.style.display = "block";
   emptySection.style.display = "none";
 }
@@ -437,16 +1100,40 @@ function setupPlayback(result) {
   if (playbackRAF !== null) cancelAnimationFrame(playbackRAF);
   if (playbackResize) window.removeEventListener("resize", playbackResize);
 
+  const chartCtx = signalChart.getContext("2d");
   playbackResize = function resizeCanvas() {
     overlay.width = video.clientWidth;
     overlay.height = video.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+    signalChart.width = signalChart.clientWidth * dpr;
+    signalChart.height = signalChart.clientHeight * dpr;
+    chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   };
   playbackResize();
   window.addEventListener("resize", playbackResize);
 
   const ctx = overlay.getContext("2d");
+  let chartXToTime = null;
+  signalChart.onclick = (event) => {
+    if (!chartXToTime) return;
+    const rect = signalChart.getBoundingClientRect();
+    video.currentTime = Math.min(Math.max(chartXToTime(event.clientX - rect.left), 0), video.duration);
+  };
+
+  function drawStrokeCounter() {
+    const n = strokesBefore(result.strokes, video.currentTime * 1000);
+    const text = `Strokes ${n} / ${result.strokes.strokeCount}`;
+    ctx.font = "600 15px -apple-system, sans-serif";
+    ctx.textAlign = "left";
+    const boxW = ctx.measureText(text).width + 16;
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    ctx.fillRect(8, 8, boxW, 26);
+    ctx.fillStyle = "white";
+    ctx.fillText(text, 16, 26);
+  }
 
   function draw() {
+    chartXToTime = drawSignalChart(chartCtx, signalChart.clientWidth, signalChart.clientHeight, result, video.currentTime);
     ctx.clearRect(0, 0, overlay.width, overlay.height);
     const frame = frameAt(result, video.currentTime);
     const landmarks = frame?.landmarks;
@@ -473,6 +1160,7 @@ function setupPlayback(result) {
         ctx.fill();
       }
     }
+    drawStrokeCounter();
     timeLabel.textContent = `${video.currentTime.toFixed(2)}s`;
     playbackRAF = requestAnimationFrame(draw);
   }
