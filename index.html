@@ -6,169 +6,276 @@
 <title>SwimLab AI — Web</title>
 <style>
   :root {
-    color-scheme: light;
-    --blue: #007aff;
-    --red: #ff3b30;
-    --green: #34c759;
-    --gray-bg: #f2f2f7;
-    --border: #d1d1d6;
+    color-scheme: dark;
+    --bg: #08131b;
+    --panel: #0f1e29;
+    --inset: #0b1821;
+    --line: #1c2c38;
+    --control: #142430;
+    --control-line: #2a3b48;
+    --text: #eef3f6;
+    --muted: #8fa1ae;
+    --accent: #5b8cff;
+    --on-accent: #06101a;
+    --left: #5b8cff; /* left wrist, in the chart and on the skeleton */
+    --right: #ffa94d; /* right wrist */
+    --good: #5fd3a8;
+    --warn: #ffb547;
+    --error: #ff8a80;
+    --hud: rgba(8, 19, 27, 0.82);
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body {
     margin: 0;
-    padding: 20px;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    max-width: 640px;
-    margin-inline: auto;
-    color: #1c1c1e;
-    background: white;
+    padding: 32px 20px 56px;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.45 var(--sans);
   }
-  h1 { font-size: 28px; margin: 0 0 4px; }
-  h2 { font-size: 20px; margin: 0 0 12px; }
-  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  button, label.file-button {
-    font: inherit;
-    font-weight: 600;
-    padding: 10px 16px;
+  main { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: -0.01em; }
+  h2 { margin: 0; }
+  .push { margin-left: auto; }
+  .muted { font-size: 13px; color: var(--muted); }
+
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 4px; }
+  .brand { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-right: auto; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .filename { font: 13px var(--mono); color: var(--muted); }
+  .filename:empty { display: none; }
+
+  .button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 16px;
+    border: 1px solid var(--control-line);
     border-radius: 10px;
-    border: none;
+    background: var(--control);
+    color: var(--text);
+    font: 600 15px var(--sans);
     cursor: pointer;
   }
-  .primary { background: var(--blue); color: white; }
-  .secondary { background: var(--gray-bg); color: var(--blue); border: 1px solid var(--border); }
-  button:disabled { opacity: 0.4; cursor: not-allowed; }
-  input[type="file"] { display: none; }
-  section { margin-top: 20px; }
-  .card {
-    background: var(--gray-bg);
-    border-radius: 8px;
-    padding: 14px;
+  .button.primary { padding: 0 18px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+  .button:disabled, .button:has(input:disabled) { opacity: 0.4; cursor: not-allowed; }
+  .button:focus-visible, .button:has(input:focus-visible), .play:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
-  .error {
-    background: #fdecea;
-    color: var(--red);
-    border-radius: 8px;
-    padding: 12px;
+  .button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  .panel { padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 14px; }
+  .panel-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .panel-foot .note { flex: 1 1 360px; margin: 0; }
+  .eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); }
+
+  .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 24px; }
+  .metrics.small { gap: 16px 24px; margin-top: 18px; }
+  .metric { min-width: 0; }
+  .label { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .value { margin-top: 4px; font: 700 36px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+  .small .value { font-size: 22px; line-height: 1.2; }
+  @media (max-width: 600px) {
+    .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .value { font-size: 30px; }
   }
-  progress { width: 100%; height: 10px; }
-  .progress-label { font-size: 13px; color: #636366; margin-top: 4px; }
-  .video-wrap {
-    position: relative;
-    width: 100%;
-    background: black;
-    border-radius: 8px;
-    overflow: hidden;
-  }
-  video { display: block; width: 100%; height: auto; }
-  .video-wrap canvas {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    pointer-events: none;
-  }
-  #signalChart {
+  .unit { margin-left: 6px; font: 500 14px var(--sans); color: var(--muted); }
+  .missing .unit { display: none; }
+  .sub { margin-top: 2px; font-size: 12px; color: var(--muted); }
+  .note { margin: 16px 0 0; font-size: 13px; color: var(--muted); }
+  .note.warn { color: var(--warn); }
+
+  .error { padding: 12px 16px; border: 1px solid rgba(255, 138, 128, 0.35); border-radius: 10px; background: rgba(255, 138, 128, 0.1); color: var(--error); }
+
+  progress {
     display: block;
     width: 100%;
-    height: 150px;
-    margin-top: 10px;
-    background: var(--gray-bg);
-    border-radius: 8px;
-    cursor: pointer;
+    height: 6px;
+    border: 0;
+    border-radius: 3px;
+    background: var(--line);
+    overflow: hidden;
+    appearance: none;
+    -webkit-appearance: none;
   }
-  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: #636366; margin-top: 6px; }
-  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
-  .headline { font-size: 17px; margin-bottom: 6px; }
-  .headline strong { font-size: 40px; font-variant-numeric: tabular-nums; margin-right: 6px; }
-  .note { font-size: 13px; color: #636366; margin-top: 8px; }
-  .note.warn { color: #c93400; }
-  table { width: 100%; border-collapse: collapse; font-size: 15px; }
-  td { padding: 6px 0; }
-  td.value { text-align: right; font-variant-numeric: tabular-nums; }
-  .filename { font-size: 14px; color: #636366; }
+  progress::-webkit-progress-bar { background: var(--line); }
+  progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
+  progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
+
+  /* The box shrinks to keep a portrait clip under 70vh, so the overlay canvas
+     still covers exactly the video. --aspect is set from the clip. */
+  .video {
+    position: relative;
+    width: 100%;
+    max-width: calc(70vh * var(--aspect, 1.78));
+    margin-inline: auto;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: #000;
+  }
+  video { display: block; width: 100%; height: auto; cursor: pointer; }
+  .video canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .hud { position: absolute; border-radius: 8px; background: var(--hud); color: #fff; }
+  .clock { top: 14px; left: 14px; padding: 6px 12px; font: 700 26px/1.2 var(--mono); font-variant-numeric: tabular-nums; pointer-events: none; }
+  .live { top: 14px; right: 14px; display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; pointer-events: none; }
+  .live .eyebrow { font-size: 11px; }
+  .live .count { font: 700 22px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+  .live .total { font-size: 16px; color: var(--muted); }
+  .play { left: 14px; bottom: 14px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 22px; cursor: pointer; }
+  .play svg { width: 18px; height: 18px; fill: currentColor; }
+  .play .icon-pause, .play.playing .icon-play { display: none; }
+  .play.playing .icon-pause { display: block; }
+
+  .status { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(95, 211, 168, 0.12); color: var(--good); font-size: 13px; font-weight: 600; }
+  .status.warn { background: rgba(255, 181, 71, 0.12); color: var(--warn); }
+  .status svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+  .status .icon-warn, .status.warn .icon-ok { display: none; }
+  .status.warn .icon-warn { display: block; }
+
+  #signalChart { display: block; width: 100%; height: 150px; border-radius: 8px; background: var(--inset); cursor: pointer; }
+  .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; border-radius: 2px; vertical-align: middle; }
+  .legend i.tick { width: 1px; height: 12px; margin-right: 8px; border-radius: 0; background: var(--muted); }
+  .legend i.shade { width: 12px; height: 12px; background: rgba(255, 255, 255, 0.08); }
+
+  .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 56px 24px; border: 1.5px dashed var(--control-line); border-radius: 12px; background: var(--panel); text-align: center; }
+  .empty svg { width: 32px; height: 32px; fill: none; stroke: var(--accent); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+  .empty h2 { margin-top: 4px; font-size: 18px; font-weight: 600; }
+  .empty p { max-width: 460px; margin: 0; font-size: 14px; color: var(--muted); }
 </style>
 </head>
 <body>
-  <h1>SwimLab AI</h1>
-  <div class="filename">Browser-based pose tracking</div>
+<main>
+  <header class="top">
+    <div class="brand">
+      <h1>SwimLab</h1>
+      <span class="muted">Stroke counting from pose tracking</span>
+    </div>
+    <div class="actions">
+      <span id="fileName" class="filename"></span>
+      <label class="button">
+        Choose video
+        <input type="file" id="fileInput" class="visually-hidden" accept="video/*" />
+      </label>
+      <button id="runBtn" class="button primary" type="button" disabled>Run tracking</button>
+    </div>
+  </header>
 
-  <section class="row">
-    <label class="file-button secondary" for="fileInput">Choose Video</label>
-    <input type="file" id="fileInput" accept="video/*" />
-    <span id="fileName" class="filename"></span>
-    <button id="runBtn" class="primary" disabled>Run Tracking</button>
-    <button id="cancelBtn" class="secondary" style="display:none">Cancel</button>
+  <section id="errorSection" hidden>
+    <div class="error" id="errorText" role="alert"></div>
   </section>
 
-  <section id="errorSection" style="display:none">
-    <div class="error" id="errorText"></div>
-  </section>
-
-  <section id="progressSection" style="display:none">
+  <section id="progressSection" class="panel" aria-labelledby="progressTitle" hidden>
+    <div class="panel-head">
+      <h2 id="progressTitle" class="eyebrow">Tracking pose</h2>
+      <span id="progressLabel" class="muted"></span>
+      <button id="cancelBtn" class="button push" type="button">Cancel</button>
+    </div>
     <progress id="progressBar" value="0" max="1"></progress>
-    <div class="progress-label" id="progressLabel"></div>
   </section>
 
-  <section id="playbackSection" style="display:none">
-    <h2>Skeleton Overlay</h2>
-    <div class="video-wrap">
-      <video id="video" muted playsinline></video>
-      <canvas id="overlay"></canvas>
+  <section id="strokeSection" class="panel" aria-labelledby="swimTitle" hidden>
+    <div class="panel-head">
+      <h2 id="swimTitle" class="eyebrow">Swim metrics</h2>
     </div>
-    <div class="row" style="margin-top:10px">
-      <button id="playBtn" class="secondary">Play</button>
-      <button id="pauseBtn" class="secondary">Pause</button>
-      <span class="progress-label" id="timeLabel" style="margin-left:auto"></span>
-    </div>
-    <canvas id="signalChart" aria-label="Wrist depth over time with detected strokes; click to seek"></canvas>
-    <div class="legend">
-      <span><i style="background:#007aff"></i>Left wrist</span>
-      <span><i style="background:#ff9500"></i>Right wrist</span>
-      <span><i style="background:#ff3b30"></i>Stroke</span>
-      <span><i style="background:#c7c7cc"></i>Outside active swim</span>
-    </div>
-  </section>
-
-  <section id="strokeSection" style="display:none">
-    <h2>Stroke Count</h2>
-    <div class="card">
-      <div class="headline"><strong id="sCount"></strong>strokes</div>
-      <table>
-        <tr><td>Stroke rate</td><td class="value" id="sRate"></td></tr>
-        <tr><td>Time per stroke</td><td class="value" id="sInterval"></td></tr>
-        <tr><td>Active swim window</td><td class="value" id="sWindow"></td></tr>
-        <tr><td>Rhythm strength</td><td class="value" id="sStrength"></td></tr>
-      </table>
-      <div class="note" id="sNote"></div>
-    </div>
-  </section>
-
-  <section id="reportSection" style="display:none">
-    <h2>Tracking Quality</h2>
-    <div class="card">
-      <table>
-        <tr><td>Pose detected</td><td class="value" id="qPose"></td></tr>
-        <tr><td>Left wrist tracked</td><td class="value" id="qLeftPct"></td></tr>
-        <tr><td>Right wrist tracked</td><td class="value" id="qRightPct"></td></tr>
-        <tr><td>Longest left gap</td><td class="value" id="qLeftGap"></td></tr>
-        <tr><td>Longest right gap</td><td class="value" id="qRightGap"></td></tr>
-      </table>
-      <div class="note">
-        Measured over the active swim. Wrist rows are the share of frames with a pose
-        where that wrist, and the torso it is measured against, were clear enough to use.
+    <div class="metrics">
+      <div class="metric">
+        <div class="label">Strokes</div>
+        <div class="value" id="sCount"></div>
+      </div>
+      <div class="metric">
+        <div class="label">Stroke rate</div>
+        <div class="value"><span id="sRate"></span><span class="unit">/min</span></div>
+      </div>
+      <div class="metric">
+        <div class="label">Time per stroke</div>
+        <div class="value"><span id="sInterval"></span><span class="unit">s</span></div>
+      </div>
+      <div class="metric">
+        <div class="label">Swim time</div>
+        <div class="value" id="sSwimTime"></div>
       </div>
     </div>
-    <div class="row" style="margin-top:10px">
-      <button id="exportBtn" class="secondary">Export landmarks.json</button>
+    <p class="note" id="sNote"></p>
+  </section>
+
+  <section id="playbackSection" class="video" aria-label="Video with pose overlay" hidden>
+    <video id="video" muted playsinline></video>
+    <canvas id="overlay"></canvas>
+    <div class="hud clock" id="hudClock"></div>
+    <div class="hud live">
+      <span class="eyebrow">Strokes</span>
+      <span class="count"><span id="hudStrokes"></span><span class="total"> / <span id="hudTotal"></span></span></span>
+    </div>
+    <button id="playBtn" class="hud play" type="button" aria-label="Play">
+      <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z" /></svg>
+      <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z" /></svg>
+    </button>
+  </section>
+
+  <section id="reportSection" class="panel" aria-labelledby="trackingTitle" hidden>
+    <div class="panel-head">
+      <h2 id="trackingTitle" class="eyebrow">Pose tracking</h2>
+      <span id="qFrames" class="muted"></span>
+      <span id="qStatus" class="status push">
+        <svg class="icon-ok" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+        <svg class="icon-warn" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z" /><path d="M12 10v4" /><path d="M12 17.5v.01" /></svg>
+        <span id="qStatusText"></span>
+      </span>
+    </div>
+    <canvas id="signalChart" role="img" aria-label="Wrist depth over time with detected strokes; click to seek"></canvas>
+    <div class="legend">
+      <span><i style="background: var(--left)"></i>Left wrist</span>
+      <span><i style="background: var(--right)"></i>Right wrist</span>
+      <span><i class="tick"></i>Stroke</span>
+      <span><i class="shade"></i>Outside active swim</span>
+      <span class="push">Click the chart to jump</span>
+    </div>
+    <div class="metrics small">
+      <div class="metric">
+        <div class="label">Pose found</div>
+        <div class="value" id="qPose"></div>
+        <div class="sub">of the active swim</div>
+      </div>
+      <div class="metric">
+        <div class="label">Left wrist</div>
+        <div class="value" id="qLeftPct"></div>
+        <div class="sub" id="qLeftGap"></div>
+      </div>
+      <div class="metric">
+        <div class="label">Right wrist</div>
+        <div class="value" id="qRightPct"></div>
+        <div class="sub" id="qRightGap"></div>
+      </div>
+      <div class="metric">
+        <div class="label">Rhythm strength</div>
+        <div class="value" id="qRhythm"></div>
+        <div class="sub" id="qPeriod"></div>
+      </div>
+    </div>
+    <p class="note warn" id="qWarn" hidden></p>
+    <div class="panel-foot">
+      <p class="note" id="qNote"></p>
+      <button id="exportBtn" class="button" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11" /><path d="M7 10.5l5 5 5-5" /><path d="M5 19.5h14" /></svg>
+        Export landmarks.json
+      </button>
     </div>
   </section>
 
-  <section id="emptySection">
-    <div class="card">
-      Choose a side-view swim clip to extract MediaPipe body-pose landmarks.
-      <div class="progress-label">This tool validates pose-tracking quality and overlay alignment in your browser.</div>
-    </div>
+  <section id="emptySection" class="empty" aria-labelledby="emptyTitle">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2" /><path d="M16 10.5l5-3v9l-5-3" /></svg>
+    <h2 id="emptyTitle">Choose a side-view swim clip</h2>
+    <p>Pose tracking runs in your browser. A steady side view from deck level, with the swimmer large in frame, counts best.</p>
   </section>
+</main>
 
 <script id="analysis">
 // Stroke counting over raw MediaPipe landmark frames.
@@ -712,13 +819,21 @@ const playbackSection = el("playbackSection");
 const video = el("video");
 const overlay = el("overlay");
 const playBtn = el("playBtn");
-const pauseBtn = el("pauseBtn");
-const timeLabel = el("timeLabel");
+const hudClock = el("hudClock");
+const hudStrokes = el("hudStrokes");
 const reportSection = el("reportSection");
 const emptySection = el("emptySection");
 const exportBtn = el("exportBtn");
 const strokeSection = el("strokeSection");
 const signalChart = el("signalChart");
+
+// Chart and skeleton colors come from the stylesheet, so they match the legend.
+const css = getComputedStyle(document.documentElement);
+const WRIST_COLORS = {
+  l_wrist: css.getPropertyValue("--left").trim(),
+  r_wrist: css.getPropertyValue("--right").trim(),
+};
+const MUTED_COLOR = css.getPropertyValue("--muted").trim();
 
 let landmarker = null;
 let objectUrl = null;
@@ -730,10 +845,10 @@ let lastResult = null; // { videoName, fps, width, height, frames, strokes }
 
 function showError(message) {
   errorText.textContent = message;
-  errorSection.style.display = "block";
+  errorSection.hidden = false;
 }
 function clearError() {
-  errorSection.style.display = "none";
+  errorSection.hidden = true;
 }
 
 let vision = null;
@@ -760,10 +875,10 @@ function resetForNewVideo(label) {
   clearError();
   frames = [];
   lastResult = null;
-  reportSection.style.display = "none";
-  strokeSection.style.display = "none";
-  playbackSection.style.display = "none";
-  emptySection.style.display = "block";
+  reportSection.hidden = true;
+  strokeSection.hidden = true;
+  playbackSection.hidden = true;
+  emptySection.hidden = false;
   fileName.textContent = label;
   // Stays disabled until metadata actually loads (see waitForMetadata below) —
   // video.duration is unreliable before then, which previously let Run Tracking
@@ -860,11 +975,11 @@ async function runTrackingInner() {
   cancelRequested = false;
   runBtn.disabled = true;
   fileInput.disabled = true;
-  cancelBtn.style.display = "inline-block";
-  progressSection.style.display = "block";
-  reportSection.style.display = "none";
-  strokeSection.style.display = "none";
-  playbackSection.style.display = "none";
+  progressSection.hidden = false;
+  reportSection.hidden = true;
+  strokeSection.hidden = true;
+  playbackSection.hidden = true;
+  emptySection.hidden = true;
 
   // VIDEO mode requires timestamps to keep increasing for the landmarker's
   // whole lifetime, but every run starts again at 0 ms, so reusing it for a
@@ -880,8 +995,8 @@ async function runTrackingInner() {
       landmarker = await createLandmarker();
     } catch (err) {
       showError("Failed to load MediaPipe model: " + err.message);
-      progressSection.style.display = "none";
-      cancelBtn.style.display = "none";
+      progressSection.hidden = true;
+      emptySection.hidden = false;
       runBtn.disabled = false;
       fileInput.disabled = false;
       return;
@@ -905,24 +1020,26 @@ async function runTrackingInner() {
       frames.push({ tMS, landmarks: landmarksFromResult(result) });
 
       progressBar.value = (i + 1) / totalSteps;
-      progressLabel.textContent = `${i + 1} / ${totalSteps} frames`;
+      progressLabel.textContent = `Frame ${i + 1} of ${totalSteps}`;
       await new Promise((r) => setTimeout(r, 0));
     }
   } catch (err) {
     showError("Tracking failed: " + err.message + " — try running it again.");
-    progressSection.style.display = "none";
-    cancelBtn.style.display = "none";
+    progressSection.hidden = true;
+    emptySection.hidden = false;
     runBtn.disabled = false;
     fileInput.disabled = false;
     return;
   }
 
-  progressSection.style.display = "none";
-  cancelBtn.style.display = "none";
+  progressSection.hidden = true;
   runBtn.disabled = false;
   fileInput.disabled = false;
 
-  if (cancelRequested || frames.length === 0) return;
+  if (cancelRequested || frames.length === 0) {
+    emptySection.hidden = false;
+    return;
+  }
 
   lastResult = {
     videoName: fileName.textContent || "video",
@@ -938,13 +1055,24 @@ async function runTrackingInner() {
   setupPlayback(lastResult);
 }
 
+// m:ss.s, the way a race clock reads.
+function fmtClock(seconds, round = Math.floor) {
+  const tenths = round(seconds * 10);
+  return `${Math.floor(tenths / 600)}:${((tenths % 600) / 10).toFixed(1).padStart(4, "0")}`;
+}
+
+// A metric's number, or a dash (and no unit) when there isn't one.
+function setMetric(id, text) {
+  const node = el(id);
+  node.textContent = text ?? "—";
+  node.parentElement.classList.toggle("missing", text == null);
+}
+
 function showStrokes(s) {
-  const fmtS = (ms) => `${(ms / 1000).toFixed(1)}s`;
   el("sCount").textContent = s.strokeCount;
-  el("sRate").textContent = s.rateSpm ? `${s.rateSpm.toFixed(0)} strokes/min` : "—";
-  el("sInterval").textContent = s.strokeIntervalS ? `${s.strokeIntervalS.toFixed(2)}s` : "—";
-  el("sWindow").textContent = `${fmtS(s.activeWindow.startMS)} – ${fmtS(s.activeWindow.endMS)}`;
-  el("sStrength").textContent = s.periodS ? s.periodicityStrength.toFixed(2) : "none found";
+  setMetric("sRate", s.rateSpm ? s.rateSpm.toFixed(0) : null);
+  setMetric("sInterval", s.strokeIntervalS ? s.strokeIntervalS.toFixed(2) : null);
+  el("sSwimTime").textContent = fmtClock((s.activeWindow.endMS - s.activeWindow.startMS) / 1000, Math.round);
 
   // Counting convention: every hand entry is one stroke, both arms.
   const notes = ["Each hand entry counts as one stroke."];
@@ -953,32 +1081,21 @@ function showStrokes(s) {
   }
 
   // Strokes inside tracking gaps are never seen, so patchy tracking means a
-  // likely undercount. Thresholds are the Phase 0 gate's (see TRACKING_GATE).
-  const t = s.tracking;
-  const gaps = [];
-  if (t.posePct < TRACKING_GATE.minPosePct) {
-    gaps.push(`the swimmer was found in only ${t.posePct.toFixed(0)}% of the swim`);
-  }
-  if (t.bestWristPct < TRACKING_GATE.minBestWristPct) {
-    gaps.push(`the clearest wrist was tracked in only ${t.bestWristPct.toFixed(0)}% of frames with the swimmer`);
-  }
-  if (t.bestWristGapS > TRACKING_GATE.maxBestWristGapS) {
-    gaps.push(`it was lost for up to ${t.bestWristGapS.toFixed(1)}s at a time`);
-  }
-  if (gaps.length) {
-    notes.push(`Tracking was patchy (${gaps.join("; ")}), so strokes may be missing from this count.`);
+  // likely undercount. The tracking card says which of the gate's checks failed.
+  if (!s.tracking.ok) {
+    notes.push("Tracking was patchy, so strokes may be missing from this count.");
   }
   if (!s.periodic) {
     notes.push("The wrist rhythm is weak, so this count is unreliable.");
   } else if (s.events.length < 3) {
     notes.push("Too few strokes in the active window to measure a rate.");
   }
-  const warn = gaps.length > 0 || !s.periodic || s.events.length < 3;
+  const warn = !s.tracking.ok || !s.periodic || s.events.length < 3;
   if (warn) notes.push("A steady side view with the swimmer large in frame works best.");
   const note = el("sNote");
   note.textContent = notes.join(" ");
   note.classList.toggle("warn", warn);
-  strokeSection.style.display = "block";
+  strokeSection.hidden = false;
 }
 
 // Stroke count at a playback time, summing each event's contribution
@@ -995,7 +1112,7 @@ function strokesBefore(strokes, timeMS) {
 function drawSignalChart(ctx, w, h, result, currentS) {
   const { frames, strokes } = result;
   const durationMS = Math.max(frames.at(-1).tMS, 1);
-  const pad = { l: 6, r: 6, t: 16, b: 6 };
+  const pad = { l: 6, r: 6, t: 20, b: 6 };
   const x = (ms) => pad.l + (ms / durationMS) * (w - pad.l - pad.r);
 
   let lo = Infinity;
@@ -1014,15 +1131,15 @@ function drawSignalChart(ctx, w, h, result, currentS) {
 
   ctx.clearRect(0, 0, w, h);
 
-  ctx.fillStyle = "rgba(142,142,147,0.22)";
+  ctx.fillStyle = "rgba(255,255,255,0.08)";
   const { startMS, endMS } = strokes.activeWindow;
   ctx.fillRect(x(0), 0, x(startMS) - x(0), h);
   ctx.fillRect(x(endMS), 0, x(durationMS) - x(endMS), h);
 
-  ctx.strokeStyle = "#ff3b30";
-  ctx.fillStyle = "#ff3b30";
+  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.fillStyle = MUTED_COLOR;
   ctx.lineWidth = 1;
-  ctx.font = "10px -apple-system, sans-serif";
+  ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
   ctx.textAlign = "center";
   let counted = 0;
   for (const e of strokes.events) {
@@ -1031,11 +1148,15 @@ function drawSignalChart(ctx, w, h, result, currentS) {
     ctx.moveTo(x(e.tMS), pad.t);
     ctx.lineTo(x(e.tMS), h);
     ctx.stroke();
-    ctx.fillText(e.contribution === 2 ? `${counted - 1}-${counted}` : `${counted}`, x(e.tMS), 11);
+    // Labels near either edge shift inward rather than clip.
+    const label = e.contribution === 2 ? `${counted - 1}–${counted}` : `${counted}`;
+    const half = ctx.measureText(label).width / 2;
+    ctx.fillText(label, Math.min(Math.max(x(e.tMS), half), w - half), 13);
   }
 
-  ctx.lineWidth = 1.75;
-  for (const [name, color] of [["l_wrist", "#007aff"], ["r_wrist", "#ff9500"]]) {
+  ctx.lineWidth = 2;
+  ctx.lineJoin = "round";
+  for (const [name, color] of Object.entries(WRIST_COLORS)) {
     const signal = strokes.trace.wrists[name].smoothed;
     ctx.strokeStyle = color;
     ctx.beginPath();
@@ -1054,8 +1175,8 @@ function drawSignalChart(ctx, w, h, result, currentS) {
     ctx.stroke();
   }
 
-  ctx.strokeStyle = "#1c1c1e";
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(x(currentS * 1000), 0);
   ctx.lineTo(x(currentS * 1000), h);
@@ -1064,17 +1185,44 @@ function drawSignalChart(ctx, w, h, result, currentS) {
   return (px) => ((px - pad.l) / (w - pad.l - pad.r)) * (durationMS / 1000);
 }
 
-// The same measures the stroke card's tracking warning quotes (the Phase 0
-// gate's definitions), so the two can't disagree.
+// Tracking quality by the Phase 0 gate's definitions (see TRACKING_GATE): the
+// same measures behind the swim card's patchy-tracking note, so the two can't
+// disagree.
 function showReport(result) {
-  const { posePct, coverage } = result.strokes.tracking;
-  el("qPose").textContent = `${posePct.toFixed(0)}%`;
-  el("qLeftPct").textContent = `${coverage.l_wrist.pctOfPose.toFixed(0)}%`;
-  el("qRightPct").textContent = `${coverage.r_wrist.pctOfPose.toFixed(0)}%`;
-  el("qLeftGap").textContent = `${coverage.l_wrist.longestGapS.toFixed(2)}s`;
-  el("qRightGap").textContent = `${coverage.r_wrist.longestGapS.toFixed(2)}s`;
-  reportSection.style.display = "block";
-  emptySection.style.display = "none";
+  const s = result.strokes;
+  const t = s.tracking;
+  const { l_wrist: left, r_wrist: right } = t.coverage;
+  el("qFrames").textContent = `MediaPipe Pose · ${result.frames.length} frames at ${result.fps} fps`;
+  el("qPose").textContent = `${t.posePct.toFixed(0)}%`;
+  el("qLeftPct").textContent = `${left.pctOfPose.toFixed(0)}%`;
+  el("qRightPct").textContent = `${right.pctOfPose.toFixed(0)}%`;
+  el("qLeftGap").textContent = `longest gap ${left.longestGapS.toFixed(2)} s`;
+  el("qRightGap").textContent = `longest gap ${right.longestGapS.toFixed(2)} s`;
+  el("qRhythm").textContent = s.periodS ? s.periodicityStrength.toFixed(2) : "—";
+  el("qPeriod").textContent = s.periodS ? `period ${s.periodS.toFixed(2)} s` : "none found";
+
+  el("qStatus").classList.toggle("warn", !t.ok);
+  el("qStatusText").textContent = t.ok ? "Tracking good" : "Tracking patchy";
+  const missed = [];
+  if (t.posePct < TRACKING_GATE.minPosePct) {
+    missed.push(`The swimmer was found in only ${t.posePct.toFixed(0)}% of the swim.`);
+  }
+  if (t.bestWristPct < TRACKING_GATE.minBestWristPct) {
+    missed.push(`The clearest wrist was tracked in only ${t.bestWristPct.toFixed(0)}% of frames with the swimmer.`);
+  }
+  if (t.bestWristGapS > TRACKING_GATE.maxBestWristGapS) {
+    missed.push(`The clearest wrist dropped out for up to ${t.bestWristGapS.toFixed(1)} s at a time.`);
+  }
+  const warning = el("qWarn");
+  warning.textContent = missed.join(" ");
+  warning.hidden = missed.length === 0;
+
+  const fmtS = (ms) => (ms / 1000).toFixed(1);
+  el("qNote").textContent =
+    `Measured over the active swim, ${fmtS(s.activeWindow.startMS)}–${fmtS(s.activeWindow.endMS)} s. ` +
+    "Wrist figures are the share of pose frames where that wrist, and the torso it is measured against, were clear enough to use.";
+  reportSection.hidden = false;
+  emptySection.hidden = true;
 }
 
 function frameAt(result, time) {
@@ -1093,18 +1241,22 @@ function frameAt(result, time) {
 }
 
 function setupPlayback(result) {
-  playbackSection.style.display = "block";
+  playbackSection.hidden = false;
+  playbackSection.style.setProperty("--aspect", result.width / result.height);
+  el("hudTotal").textContent = result.strokes.strokeCount;
   video.currentTime = 0;
 
   // a previous run may still own a draw loop and resize listener on this canvas
   if (playbackRAF !== null) cancelAnimationFrame(playbackRAF);
   if (playbackResize) window.removeEventListener("resize", playbackResize);
 
+  const ctx = overlay.getContext("2d");
   const chartCtx = signalChart.getContext("2d");
   playbackResize = function resizeCanvas() {
-    overlay.width = video.clientWidth;
-    overlay.height = video.clientHeight;
     const dpr = window.devicePixelRatio || 1;
+    overlay.width = video.clientWidth * dpr;
+    overlay.height = video.clientHeight * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     signalChart.width = signalChart.clientWidth * dpr;
     signalChart.height = signalChart.clientHeight * dpr;
     chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1112,7 +1264,6 @@ function setupPlayback(result) {
   playbackResize();
   window.addEventListener("resize", playbackResize);
 
-  const ctx = overlay.getContext("2d");
   let chartXToTime = null;
   signalChart.onclick = (event) => {
     if (!chartXToTime) return;
@@ -1120,48 +1271,46 @@ function setupPlayback(result) {
     video.currentTime = Math.min(Math.max(chartXToTime(event.clientX - rect.left), 0), video.duration);
   };
 
-  function drawStrokeCounter() {
-    const n = strokesBefore(result.strokes, video.currentTime * 1000);
-    const text = `Strokes ${n} / ${result.strokes.strokeCount}`;
-    ctx.font = "600 15px -apple-system, sans-serif";
-    ctx.textAlign = "left";
-    const boxW = ctx.measureText(text).width + 16;
-    ctx.fillStyle = "rgba(0,0,0,0.6)";
-    ctx.fillRect(8, 8, boxW, 26);
-    ctx.fillStyle = "white";
-    ctx.fillText(text, 16, 26);
-  }
-
   function draw() {
     chartXToTime = drawSignalChart(chartCtx, signalChart.clientWidth, signalChart.clientHeight, result, video.currentTime);
-    ctx.clearRect(0, 0, overlay.width, overlay.height);
+    const w = video.clientWidth;
+    const h = video.clientHeight;
+    ctx.clearRect(0, 0, w, h);
     const frame = frameAt(result, video.currentTime);
     const landmarks = frame?.landmarks;
     if (landmarks) {
-      ctx.strokeStyle = "#34c759";
-      ctx.lineWidth = 3;
       ctx.beginPath();
       for (const [a, b] of CONNECTIONS) {
         const pa = landmarks[a];
         const pb = landmarks[b];
         if (!pa || !pb || pa.visibility <= DRAW_THRESHOLD || pb.visibility <= DRAW_THRESHOLD) continue;
-        ctx.moveTo(pa.x * overlay.width, pa.y * overlay.height);
-        ctx.lineTo(pb.x * overlay.width, pb.y * overlay.height);
+        ctx.moveTo(pa.x * w, pa.y * h);
+        ctx.lineTo(pb.x * w, pb.y * h);
       }
+      // White bones over a dark edge stay visible on both water and splash.
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "rgba(0,0,0,0.45)";
+      ctx.lineWidth = 6;
+      ctx.stroke();
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 3;
       ctx.stroke();
 
       for (const [name, p] of Object.entries(landmarks)) {
         if (p.visibility <= DRAW_THRESHOLD) continue;
-        const isWrist = name === "l_wrist" || name === "r_wrist";
-        ctx.fillStyle = isWrist ? "#ff3b30" : "#32ade6";
-        const r = isWrist ? 5 : 4;
+        // Wrists take their line colors from the chart.
+        const wristColor = WRIST_COLORS[name];
         ctx.beginPath();
-        ctx.arc(p.x * overlay.width, p.y * overlay.height, r, 0, Math.PI * 2);
+        ctx.arc(p.x * w, p.y * h, wristColor ? 6 : 4, 0, Math.PI * 2);
+        ctx.fillStyle = wristColor ?? "#fff";
         ctx.fill();
+        ctx.lineWidth = wristColor ? 2 : 1.5;
+        ctx.strokeStyle = wristColor ? "#fff" : "rgba(0,0,0,0.45)";
+        ctx.stroke();
       }
     }
-    drawStrokeCounter();
-    timeLabel.textContent = `${video.currentTime.toFixed(2)}s`;
+    hudClock.textContent = fmtClock(video.currentTime);
+    hudStrokes.textContent = strokesBefore(result.strokes, video.currentTime * 1000);
     playbackRAF = requestAnimationFrame(draw);
   }
   playbackRAF = requestAnimationFrame(draw);
@@ -1171,8 +1320,16 @@ runBtn.addEventListener("click", runTracking);
 cancelBtn.addEventListener("click", () => {
   cancelRequested = true;
 });
-playBtn.addEventListener("click", () => video.play());
-pauseBtn.addEventListener("click", () => video.pause());
+
+const togglePlay = () => (video.paused ? video.play() : video.pause());
+playBtn.addEventListener("click", togglePlay);
+video.addEventListener("click", togglePlay);
+for (const type of ["play", "pause"]) {
+  video.addEventListener(type, () => {
+    playBtn.classList.toggle("playing", !video.paused);
+    playBtn.setAttribute("aria-label", video.paused ? "Play" : "Pause");
+  });
+}
 
 exportBtn.addEventListener("click", () => {
   if (!lastResult) return;
