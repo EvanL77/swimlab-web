@@ -713,6 +713,26 @@ const SwimLabAnalysis = (() => {
     const posePct = (100 * poseFramesInActiveWindow) / Math.max(1, a1 - a0);
     const { pctOfPose: bestWristPct, longestGapS: bestWristGapS } = coverage[bestWrist];
 
+    // Per-stroke timestamps for a live counter. A group's own peak is one
+    // stroke; in cycle regime it stands for a whole arm cycle, and the second,
+    // untracked stroke falls elsewhere in that cycle, not at the detected
+    // peak — approximated at the midpoint to the next detected peak (or, for
+    // the last group, one stroke interval past it, but no later than the end
+    // of the active swim, so the live count still reaches the total before
+    // the clip ends), so the live count advances by one near each stroke
+    // instead of jumping by two at once.
+    const activeEndMS = frames[Math.min(a1, frames.length - 1)].tMS;
+    const strokeTimesMS = [];
+    groups.forEach((peaks, i) => {
+      const peakMS = peaks[0].tMS;
+      strokeTimesMS.push(peakMS);
+      if (contribution === 2) {
+        const nextMS = i + 1 < groups.length ? groups[i + 1][0].tMS : null;
+        strokeTimesMS.push(nextMS !== null ? (peakMS + nextMS) / 2 : Math.min(peakMS + strokeIntervalS * 1000, activeEndMS));
+      }
+    });
+    strokeTimesMS.sort((a, b) => a - b);
+
     return {
       strokeCount: groups.length * contribution,
       rateSpm: strokeIntervalS ? 60 / strokeIntervalS : null,
@@ -725,7 +745,7 @@ const SwimLabAnalysis = (() => {
         start: a0,
         endExclusive: a1,
         startMS: frames[a0].tMS,
-        endMS: frames[Math.min(a1, frames.length - 1)].tMS,
+        endMS: activeEndMS,
       },
       poseFramesInActiveWindow,
       tracking: {
@@ -741,6 +761,7 @@ const SwimLabAnalysis = (() => {
       },
       rawPeakCount: allPeaks.length,
       events: groups.map((peaks) => ({ tMS: peaks[0].tMS, contribution, peaks })),
+      strokeTimesMS,
       trace: {
         combinedRaw,
         wrists,
@@ -1098,11 +1119,12 @@ function showStrokes(s) {
   strokeSection.hidden = false;
 }
 
-// Stroke count at a playback time, summing each event's contribution
-// (2 per event in cycle regime).
+// Stroke count at a playback time, from the per-stroke timestamps (so in
+// cycle regime the live count advances by one near each stroke instead of
+// jumping by two at a single detected peak).
 function strokesBefore(strokes, timeMS) {
   let n = 0;
-  for (const e of strokes.events) if (e.tMS <= timeMS) n += e.contribution;
+  for (const t of strokes.strokeTimesMS) if (t <= timeMS) n += 1;
   return n;
 }
 
