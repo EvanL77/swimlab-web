@@ -1,22 +1,31 @@
 // Scores the counter against hand counts on real clips.
 //
-//   node test/evaluate.mjs
+//   node test/evaluate.mjs [landmarks-dir]
 //
 // Replays the landmarks the browser app extracted from each clip in
 // test/clips/ (see labels.json) through the counter in index.html. This is a
 // report, not a pass/fail test: the fixture tests pin the algorithm, this
-// measures it.
-import { readFileSync } from "node:fs";
+// measures it. Pass a folder such as test/extracted/cw (written by the
+// test/extract.html harness) to score other landmarks against the same labels.
+import { existsSync, readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import analysis from "./load-analysis.mjs";
 
 const { analyzeStrokes } = analysis;
 
-const dir = new URL("clips/", import.meta.url);
-const { clips } = JSON.parse(readFileSync(new URL("labels.json", dir)));
+const labelsDir = new URL("clips/", import.meta.url);
+const dir = process.argv[2] ? pathToFileURL(process.argv[2].replace(/\/?$/, "/")) : labelsDir;
+const { clips } = JSON.parse(readFileSync(new URL("labels.json", labelsDir)));
 
 const rows = [];
 for (const [name, label] of Object.entries(clips)) {
-  const d = JSON.parse(readFileSync(new URL(`${name}.json`, dir)));
+  const file = new URL(`${name}.json`, dir);
+  if (!existsSync(file)) {
+    console.log(`skipping ${name}: no ${name}.json in ${dir.pathname}`);
+    continue;
+  }
+  const d = JSON.parse(readFileSync(file));
+  const posePctAll = (100 * d.frames.filter((f) => f.landmarks).length) / d.frames.length;
   const r = analyzeStrokes(d.frames.map((f) => ({ tMS: f.t_ms, landmarks: f.landmarks })), d.fps);
   const [lo, hi] = [label.manual].flat().reduce(([a, b], v) => [Math.min(a, v), Math.max(b, v)], [Infinity, -Infinity]);
   const delta = r.strokeCount < lo ? r.strokeCount - lo : r.strokeCount > hi ? r.strokeCount - hi : 0;
@@ -28,6 +37,7 @@ for (const [name, label] of Object.entries(clips)) {
     delta: delta > 0 ? `+${delta}` : `${delta}`,
     warned: !t.ok || !r.periodic || r.events.length < 3 ? "yes" : "",
     regime: r.cycleRegime ? "cycle x2" : "stroke",
+    "pose (clip)": `${posePctAll.toFixed(0)}%`,
     pose: `${t.posePct.toFixed(0)}%`,
     wrist: `${t.bestWristPct.toFixed(0)}%`,
     gap: `${t.bestWristGapS.toFixed(2)}s`,

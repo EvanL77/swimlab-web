@@ -713,6 +713,26 @@ const SwimLabAnalysis = (() => {
     const posePct = (100 * poseFramesInActiveWindow) / Math.max(1, a1 - a0);
     const { pctOfPose: bestWristPct, longestGapS: bestWristGapS } = coverage[bestWrist];
 
+    // Per-stroke timestamps for a live counter. A group's own peak is one
+    // stroke; in cycle regime it stands for a whole arm cycle, and the second,
+    // untracked stroke falls elsewhere in that cycle, not at the detected
+    // peak — approximated at the midpoint to the next detected peak (or, for
+    // the last group, one stroke interval past it, but no later than the end
+    // of the active swim, so the live count still reaches the total before
+    // the clip ends), so the live count advances by one near each stroke
+    // instead of jumping by two at once.
+    const activeEndMS = frames[Math.min(a1, frames.length - 1)].tMS;
+    const strokeTimesMS = [];
+    groups.forEach((peaks, i) => {
+      const peakMS = peaks[0].tMS;
+      strokeTimesMS.push(peakMS);
+      if (contribution === 2) {
+        const nextMS = i + 1 < groups.length ? groups[i + 1][0].tMS : null;
+        strokeTimesMS.push(nextMS !== null ? (peakMS + nextMS) / 2 : Math.min(peakMS + strokeIntervalS * 1000, activeEndMS));
+      }
+    });
+    strokeTimesMS.sort((a, b) => a - b);
+
     return {
       strokeCount: groups.length * contribution,
       rateSpm: strokeIntervalS ? 60 / strokeIntervalS : null,
@@ -725,7 +745,7 @@ const SwimLabAnalysis = (() => {
         start: a0,
         endExclusive: a1,
         startMS: frames[a0].tMS,
-        endMS: frames[Math.min(a1, frames.length - 1)].tMS,
+        endMS: activeEndMS,
       },
       poseFramesInActiveWindow,
       tracking: {
@@ -741,6 +761,7 @@ const SwimLabAnalysis = (() => {
       },
       rawPeakCount: allPeaks.length,
       events: groups.map((peaks) => ({ tMS: peaks[0].tMS, contribution, peaks })),
+      strokeTimesMS,
       trace: {
         combinedRaw,
         wrists,
@@ -770,22 +791,166 @@ const SwimLabAnalysis = (() => {
 })();
 </script>
 
-<script type="module">
-import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1";
-const { TRACKING_GATE, analyzeStrokes } = SwimLabAnalysis;
+<script id="tracking">
+// Pose extraction: steps through a video at a fixed rate and runs MediaPipe on
+// each frame. Shared by the page and the batch re-extraction harness
+// (test/extract.html reads this tag out of index.html, as the tests do with
+// the analysis tag), so experiments feed the tracker exactly what the app does.
+const SwimLabTracking = (() => {
+  "use strict";
 
-// Stable names used in the exported landmarks.json file.
-const LANDMARK_INDEX = {
-  nose: 0,
-  l_shoulder: 11,
-  r_shoulder: 12,
-  l_elbow: 13,
-  r_elbow: 14,
-  l_wrist: 15,
-  r_wrist: 16,
-  l_hip: 23,
-  r_hip: 24,
-};
+  const TASKS_VISION_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1";
+  const WASM_BASE = `${TASKS_VISION_URL}/wasm`;
+  const MODEL_URL =
+    "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task";
+  const SAMPLE_FPS = 25; // fixed sampling rate for frame stepping (source fps varies by browser support)
+
+  // Stable names used in the exported landmarks.json file.
+  const LANDMARK_INDEX = {
+    nose: 0,
+    l_shoulder: 11,
+    r_shoulder: 12,
+    l_elbow: 13,
+    r_elbow: 14,
+    l_wrist: 15,
+    r_wrist: 16,
+    l_hip: 23,
+    r_hip: 24,
+  };
+
+  // Pose models are trained mostly on upright people, and a swimmer lies flat
+  // across the frame. Turning the frame a quarter turn so the head points up
+  // can help the tracker find them (an idea from JonOuyang's
+  // YOLOv7-Swim-Pose-Recognition). "cw" turns it clockwise, lifting the left
+  // edge to the top (for a swimmer heading left); "ccw" lifts the right edge.
+  // Each maps the rotated frame's normalized landmarks back to the original's.
+  const ROTATIONS = {
+    cw: {
+      draw(ctx, w, h) {
+        ctx.translate(h, 0);
+        ctx.rotate(Math.PI / 2);
+      },
+      unrotate: (x, y) => [y, 1 - x],
+    },
+    ccw: {
+      draw(ctx, w, h) {
+        ctx.translate(0, w);
+        ctx.rotate(-Math.PI / 2);
+      },
+      unrotate: (x, y) => [1 - y, x],
+    },
+  };
+
+  function createLandmarker(PoseLandmarker, vision) {
+    return PoseLandmarker.createFromOptions(vision, {
+      baseOptions: { modelAssetPath: MODEL_URL },
+      runningMode: "VIDEO",
+      numPoses: 1,
+    });
+  }
+
+  function seekTo(video, time) {
+    // `seeked` fires once the browser has committed to the new time, but the
+    // frame at that time isn't guaranteed to be decoded and paintable yet —
+    // reading it immediately can hand detectForVideo a stale/partial frame,
+    // which is invisible in a single spot-check but compounds badly over
+    // hundreds of rapid seeks. requestVideoFrameCallback fires only once a
+    // frame is actually ready to read, so prefer it; fall back to `seeked`
+    // (with a paint-settle delay) for browsers that lack it (e.g. older Safari).
+    if ("requestVideoFrameCallback" in video) {
+      return new Promise((resolve) => {
+        video.requestVideoFrameCallback(() => resolve());
+        video.currentTime = time;
+      });
+    }
+    return new Promise((resolve) => {
+      const onSeeked = () => {
+        video.removeEventListener("seeked", onSeeked);
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      };
+      video.addEventListener("seeked", onSeeked);
+      video.currentTime = time;
+    });
+  }
+
+  function landmarksFromResult(result, unrotate = null) {
+    if (!result.landmarks || result.landmarks.length === 0) return null;
+    const points = result.landmarks[0];
+    const out = {};
+    for (const [name, idx] of Object.entries(LANDMARK_INDEX)) {
+      const p = points[idx];
+      if (!p) continue;
+      const [x, y] = unrotate ? unrotate(p.x, p.y) : [p.x, p.y];
+      out[name] = { x, y, visibility: p.visibility ?? 0 };
+    }
+    return out;
+  }
+
+  /**
+   * Runs `landmarker` (fresh, in VIDEO mode) over the whole of `video`.
+   * @param {object} [options]
+   * @param {"none"|"cw"|"ccw"} [options.rotation] turn each frame before detection
+   * @param {() => boolean} [options.shouldCancel] checked before each frame
+   * @param {(done: number, total: number) => void} [options.onProgress]
+   * @returns {Promise<{tMS: number, landmarks: object|null}[]>} frames in the
+   *   original video's normalized coordinates, whatever the rotation
+   */
+  async function extractFrames(video, landmarker, { rotation = "none", shouldCancel = () => false, onProgress = () => {} } = {}) {
+    const turn = rotation === "none" ? null : ROTATIONS[rotation];
+    if (rotation !== "none" && !turn) throw new Error(`Unknown rotation "${rotation}".`);
+    let canvas = null;
+    let ctx = null;
+    if (turn) {
+      canvas = document.createElement("canvas");
+      canvas.width = video.videoHeight;
+      canvas.height = video.videoWidth;
+      ctx = canvas.getContext("2d");
+    }
+
+    const frames = [];
+    const duration = video.duration;
+    const dt = 1 / SAMPLE_FPS;
+    const totalSteps = Math.max(1, Math.ceil(duration / dt));
+    video.pause();
+    for (let i = 0; i < totalSteps; i++) {
+      if (shouldCancel()) break;
+      const t = Math.min(i * dt, duration);
+      await seekTo(video, t);
+
+      let source = video;
+      if (turn) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        turn.draw(ctx, video.videoWidth, video.videoHeight);
+        ctx.drawImage(video, 0, 0);
+        source = canvas;
+      }
+      const tMS = Math.round(t * 1000);
+      const result = landmarker.detectForVideo(source, tMS);
+      frames.push({ tMS, landmarks: landmarksFromResult(result, turn?.unrotate) });
+
+      onProgress(i + 1, totalSteps);
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    return frames;
+  }
+
+  return Object.freeze({
+    TASKS_VISION_URL,
+    WASM_BASE,
+    MODEL_URL,
+    SAMPLE_FPS,
+    LANDMARK_INDEX,
+    ROTATIONS,
+    createLandmarker,
+    extractFrames,
+  });
+})();
+</script>
+
+<script type="module">
+const { PoseLandmarker, FilesetResolver } = await import(SwimLabTracking.TASKS_VISION_URL);
+const { TRACKING_GATE, analyzeStrokes } = SwimLabAnalysis;
+const { SAMPLE_FPS, WASM_BASE, createLandmarker: newLandmarker, extractFrames } = SwimLabTracking;
 
 const CONNECTIONS = [
   ["l_shoulder", "r_shoulder"],
@@ -799,11 +964,6 @@ const CONNECTIONS = [
 ];
 
 const DRAW_THRESHOLD = 0.1;
-const SAMPLE_FPS = 25; // fixed sampling rate for frame stepping (source fps varies by browser support)
-
-const MODEL_URL =
-  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task";
-const WASM_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1/wasm";
 
 const el = (id) => document.getElementById(id);
 const fileInput = el("fileInput");
@@ -855,11 +1015,7 @@ let vision = null;
 let landmarkerFresh = false; // false once a run has fed the landmarker timestamps
 
 function createLandmarker() {
-  return PoseLandmarker.createFromOptions(vision, {
-    baseOptions: { modelAssetPath: MODEL_URL },
-    runningMode: "VIDEO",
-    numPoses: 1,
-  });
+  return newLandmarker(PoseLandmarker, vision);
 }
 
 async function initLandmarker() {
@@ -909,42 +1065,6 @@ fileInput.addEventListener("change", () => {
   objectUrl = URL.createObjectURL(file);
   video.src = objectUrl;
 });
-
-function seekTo(time) {
-  // `seeked` fires once the browser has committed to the new time, but the
-  // frame at that time isn't guaranteed to be decoded and paintable yet —
-  // reading it immediately can hand detectForVideo a stale/partial frame,
-  // which is invisible in a single spot-check but compounds badly over
-  // hundreds of rapid seeks. requestVideoFrameCallback fires only once a
-  // frame is actually ready to read, so prefer it; fall back to `seeked`
-  // (with a paint-settle delay) for browsers that lack it (e.g. older Safari).
-  if ("requestVideoFrameCallback" in video) {
-    return new Promise((resolve) => {
-      video.requestVideoFrameCallback(() => resolve());
-      video.currentTime = time;
-    });
-  }
-  return new Promise((resolve) => {
-    const onSeeked = () => {
-      video.removeEventListener("seeked", onSeeked);
-      requestAnimationFrame(() => requestAnimationFrame(resolve));
-    };
-    video.addEventListener("seeked", onSeeked);
-    video.currentTime = time;
-  });
-}
-
-function landmarksFromResult(result) {
-  if (!result.landmarks || result.landmarks.length === 0) return null;
-  const points = result.landmarks[0];
-  const out = {};
-  for (const [name, idx] of Object.entries(LANDMARK_INDEX)) {
-    const p = points[idx];
-    if (!p) continue;
-    out[name] = { x: p.x, y: p.y, visibility: p.visibility ?? 0 };
-  }
-  return out;
-}
 
 let isRunning = false;
 
@@ -1004,25 +1124,14 @@ async function runTrackingInner() {
   }
   landmarkerFresh = false;
 
-  const duration = video.duration;
-  const dt = 1 / SAMPLE_FPS;
-  const totalSteps = Math.max(1, Math.ceil(duration / dt));
-  video.pause();
-
   try {
-    for (let i = 0; i < totalSteps; i++) {
-      if (cancelRequested) break;
-      const t = Math.min(i * dt, duration);
-      await seekTo(t);
-
-      const tMS = Math.round(t * 1000);
-      const result = landmarker.detectForVideo(video, tMS);
-      frames.push({ tMS, landmarks: landmarksFromResult(result) });
-
-      progressBar.value = (i + 1) / totalSteps;
-      progressLabel.textContent = `Frame ${i + 1} of ${totalSteps}`;
-      await new Promise((r) => setTimeout(r, 0));
-    }
+    frames = await extractFrames(video, landmarker, {
+      shouldCancel: () => cancelRequested,
+      onProgress(done, total) {
+        progressBar.value = done / total;
+        progressLabel.textContent = `Frame ${done} of ${total}`;
+      },
+    });
   } catch (err) {
     showError("Tracking failed: " + err.message + " — try running it again.");
     progressSection.hidden = true;
@@ -1098,11 +1207,12 @@ function showStrokes(s) {
   strokeSection.hidden = false;
 }
 
-// Stroke count at a playback time, summing each event's contribution
-// (2 per event in cycle regime).
+// Stroke count at a playback time, from the per-stroke timestamps (so in
+// cycle regime the live count advances by one near each stroke instead of
+// jumping by two at a single detected peak).
 function strokesBefore(strokes, timeMS) {
   let n = 0;
-  for (const e of strokes.events) if (e.tMS <= timeMS) n += e.contribution;
+  for (const t of strokes.strokeTimesMS) if (t <= timeMS) n += 1;
   return n;
 }
 
