@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SwimLab Extraction Harness</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; }
+  body { margin: 16px; }
+  video { max-width: 320px; display: block; margin: 8px 0; }
+  pre { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<!--
+  Re-extracts landmarks for the labeled clips with the app's own extraction
+  code (the <script id="tracking"> tag in index.html), so tracker changes can
+  be scored with `node test/evaluate.mjs test/extracted/<variant>`.
+
+    node test/extract-server.mjs
+    open http://localhost:8124/test/extract.html?rotation=cw
+
+  Query: rotation=none|cw|ccw (default none), variant=<output folder>
+  (default the rotation), clips=<comma list> (default every clip in
+  test/clips/labels.json). Keep the tab in front: browsers throttle the frame
+  callbacks extraction waits on in background tabs.
+-->
+<h1>Extraction harness</h1>
+<p id="status">Loading…</p>
+<video id="video" muted playsinline></video>
+<pre id="log"></pre>
+<script type="module">
+const params = new URLSearchParams(location.search);
+const rotation = params.get("rotation") ?? "none";
+const variant = params.get("variant") ?? rotation;
+
+const statusEl = document.getElementById("status");
+const logEl = document.getElementById("log");
+const video = document.getElementById("video");
+// Polled by whoever drives the harness: { state, variant, done: [...], error? }.
+window.extraction = { state: "loading", variant, rotation, done: [] };
+
+const log = (line) => (logEl.textContent += line + "\n");
+const setStatus = (text) => (statusEl.textContent = text);
+
+// The same script tag the page runs, so this extracts exactly as the app does.
+const html = await (await fetch("../index.html")).text();
+const tag = html.match(/<script id="tracking">([\s\S]*?)<\/script>/);
+if (!tag) throw new Error('index.html has no <script id="tracking"> tag');
+const tracking = new Function(`${tag[1]}\nreturn SwimLabTracking;`)();
+
+const { PoseLandmarker, FilesetResolver } = await import(tracking.TASKS_VISION_URL);
+const vision = await FilesetResolver.forVisionTasks(tracking.WASM_BASE);
+
+const labels = await (await fetch("clips/labels.json")).json();
+const clips = params.get("clips")?.split(",") ?? Object.keys(labels.clips);
+
+function load(src) {
+  return new Promise((resolve, reject) => {
+    video.addEventListener("loadedmetadata", resolve, { once: true });
+    video.addEventListener("error", () => reject(new Error(`could not load ${src}`)), { once: true });
+    video.src = src;
+  });
+}
+
+try {
+  window.extraction.state = "running";
+  for (const [n, name] of clips.entries()) {
+    await load(`../data/clips/${encodeURIComponent(name)}`);
+    // VIDEO mode needs increasing timestamps for a landmarker's lifetime, and
+    // every clip starts at 0 ms, so each gets a fresh one.
+    const landmarker = await tracking.createLandmarker(PoseLandmarker, vision);
+    const started = performance.now();
+    const frames = await tracking.extractFrames(video, landmarker, {
+      rotation,
+      onProgress: (done, total) => setStatus(`${variant}: ${name} (${n + 1}/${clips.length}), frame ${done} of ${total}`),
+    });
+    landmarker.close();
+
+    const payload = {
+      video: name,
+      fps: tracking.SAMPLE_FPS,
+      width: video.videoWidth,
+      height: video.videoHeight,
+      model: "MediaPipe-Web",
+      rotation,
+      frames: frames.map((f) => ({ t_ms: f.tMS, landmarks: f.landmarks })),
+    };
+    const res = await fetch(`/save/${variant}/${encodeURIComponent(name)}.json`, { method: "POST", body: JSON.stringify(payload) });
+    if (!res.ok) throw new Error(`saving ${name} failed: ${await res.text()}`);
+
+    const pose = frames.filter((f) => f.landmarks).length;
+    const seconds = ((performance.now() - started) / 1000).toFixed(0);
+    log(`${name}: pose in ${pose}/${frames.length} frames (${seconds} s)`);
+    window.extraction.done.push({ name, pose, frames: frames.length });
+  }
+  window.extraction.state = "finished";
+  setStatus(`${variant}: finished ${clips.length} clips`);
+} catch (err) {
+  window.extraction.state = "failed";
+  window.extraction.error = err.message;
+  setStatus(`Failed: ${err.message}`);
+  throw err;
+}
+</script>
+</body>
+</html>

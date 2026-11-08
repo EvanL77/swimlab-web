@@ -63,3 +63,15 @@ node test/evaluate.mjs
 
 `test/clips/` holds the landmarks this app extracted from each clip in
 `data/clips`, with the hand counts in `labels.json`.
+
+To score a tracking change, re-extract the clips with the harness, which runs
+the page's own extraction code (the `<script id="tracking">` tag):
+
+```bash
+node test/extract-server.mjs
+```
+
+Open `http://localhost:8124/test/extract.html?rotation=none` (or `cw` / `ccw`
+to turn frames a quarter turn first) and keep the tab in front until it
+finishes. It writes `test/extracted/<variant>/`, which you score with
+`node test/evaluate.mjs test/extracted/<variant>`.
