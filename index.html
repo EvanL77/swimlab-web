@@ -5,24 +5,33 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>SwimLab AI — Web</title>
 <style>
+  /* Deep-water chrome: low-saturation navy surfaces with pool aqua as the one
+     accent (primary action, progress, focus). Blue and orange in the chart and
+     overlay still mean left and right wrist; the aqua sits far enough from the
+     wrist blue to read as a different thing. */
   :root {
     color-scheme: dark;
-    --bg: #08131b;
-    --panel: #0f1e29;
-    --inset: #0b1821;
-    --line: #1c2c38;
-    --control: #142430;
-    --control-line: #2a3b48;
-    --text: #eef3f6;
-    --muted: #8fa1ae;
-    --accent: #5b8cff;
-    --on-accent: #06101a;
+    --bg: #071520;
+    --panel: #0c1f2c;
+    --inset: #091a25;
+    --control: #13293a;
+    --control-hover: #1a3346;
+    --line: rgba(220, 238, 246, 0.08);
+    --control-line: rgba(220, 238, 246, 0.12);
+    --text: #e8f3f7;
+    --secondary: #9fb6c2;
+    --muted: #7f97a4;
+    --accent: #3ec6e0; /* pool water */
+    --accent-hover: #62d3e8;
+    --on-accent: #04131c;
+    --focus: var(--accent);
     --left: #5b8cff; /* left wrist, in the chart and overlay */
     --right: #ffa94d; /* right wrist */
-    --good: #5fd3a8;
-    --warn: #ffb547;
-    --error: #ff8a80;
-    --hud: rgba(8, 19, 27, 0.82);
+    --good: #4cc38a;
+    --warn: #f0b34a;
+    --error: #ef6f6c;
+    --hud: rgba(7, 21, 32, 0.8);
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
     --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   }
@@ -30,21 +39,37 @@
   [hidden] { display: none !important; }
   body {
     margin: 0;
-    padding: 32px 20px 56px;
+    padding: 32px 24px 64px;
     background: var(--bg);
     color: var(--text);
     font: 15px/1.45 var(--sans);
   }
-  main { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
-  h1 { margin: 0; font-size: 22px; letter-spacing: -0.01em; }
+  /* The video fills the first screen under the header (32 page padding + 44
+     header + 8 + 16 gap, with 24 left below), so the pose tracking panel starts
+     just past the fold. A landscape clip also leaves room for its one-line
+     caption (12 gap + 20). Once a clip is loaded, the page widens to the
+     landscape video's width so the header lines up with it; --aspect is set
+     on the root from the clip and is unset (0) before the first run. */
+  :root {
+    --video-h: max(240px, calc(100svh - 124px));
+    --video-h-land: max(240px, calc(100svh - 156px));
+  }
+  main {
+    max-width: max(880px, min(1920px, calc(var(--video-h-land) * var(--aspect, 0))));
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
   h2 { margin: 0; }
   .push { margin-left: auto; }
-  .muted { font-size: 13px; color: var(--muted); }
+  .muted { font-size: 13px; color: var(--secondary); }
 
-  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 4px; }
-  .brand { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-right: auto; }
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-  .filename { font: 13px var(--mono); color: var(--muted); }
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 8px; }
+  .brand { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-right: auto; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .filename { margin-right: 4px; font: 13px var(--mono); color: var(--muted); }
   .filename:empty { display: none; }
 
   .button {
@@ -57,64 +82,77 @@
     border-radius: 10px;
     background: var(--control);
     color: var(--text);
-    font: 600 15px var(--sans);
+    font: 500 15px var(--sans);
     cursor: pointer;
+    transition: background-color 150ms var(--ease), border-color 150ms var(--ease), transform 120ms var(--ease);
   }
-  .button.primary { padding: 0 18px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
-  .button:disabled, .button:has(input:disabled) { opacity: 0.4; cursor: not-allowed; }
+  .button:hover { background: var(--control-hover); }
+  .button:active { transform: scale(0.98); }
+  .button.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+  .button.primary:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+  .button:disabled, .button:has(input:disabled) { opacity: 0.4; cursor: not-allowed; transform: none; }
+  .button:disabled:hover { background: var(--control); }
+  .button.primary:disabled:hover { border-color: var(--accent); background: var(--accent); }
   .button:focus-visible, .button:has(input:focus-visible), .play:focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
-  .button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-  .panel { padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
-  .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 14px; }
-  .panel-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .panel { padding: 20px 24px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; }
+  .panel-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
   .panel-foot .note { flex: 1 1 360px; margin: 0; }
-  .eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); }
+  .eyebrow { font-size: 14px; font-weight: 500; color: var(--text); }
 
-  .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 24px; }
-  .metrics.small { gap: 16px 24px; margin-top: 18px; }
+  .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 24px; }
+  .metrics.small { gap: 16px 24px; margin-top: 20px; }
   .metric { min-width: 0; }
-  .label { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
-  .value { margin-top: 4px; font: 700 36px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
-  .small .value { font-size: 22px; line-height: 1.2; }
+  .label { font-size: 13px; color: var(--secondary); }
+  /* Race-clock figures: every count and time is tabular mono, like the pace clock. */
+  .value { margin-top: 4px; font: 500 32px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+  .small .value { font-size: 24px; line-height: 1.2; }
   @media (max-width: 600px) {
     .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .value { font-size: 30px; }
+    .value { font-size: 28px; }
   }
-  .unit { margin-left: 6px; font: 500 14px var(--sans); color: var(--muted); }
+  .unit { margin-left: 4px; font: 400 14px var(--sans); color: var(--muted); }
   .missing .unit { display: none; }
-  .sub { margin-top: 2px; font-size: 12px; color: var(--muted); }
-  .note { margin: 16px 0 0; font-size: 13px; color: var(--muted); }
+  .sub { margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .note { margin: 16px 0 0; font-size: 13px; color: var(--secondary); }
   .note.warn { color: var(--warn); }
 
-  .error { padding: 12px 16px; border: 1px solid rgba(255, 138, 128, 0.35); border-radius: 10px; background: rgba(255, 138, 128, 0.1); color: var(--error); }
+  .error { padding: 12px 16px; border: 1px solid rgba(239, 111, 108, 0.3); border-radius: 10px; background: rgba(239, 111, 108, 0.08); color: var(--error); }
 
   progress {
     display: block;
     width: 100%;
-    height: 6px;
+    height: 4px;
     border: 0;
-    border-radius: 3px;
+    border-radius: 2px;
     background: var(--line);
     overflow: hidden;
     appearance: none;
     -webkit-appearance: none;
   }
   progress::-webkit-progress-bar { background: var(--line); }
-  progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
-  progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
+  progress::-webkit-progress-value { background: var(--accent); border-radius: 2px; }
+  progress::-moz-progress-bar { background: var(--accent); border-radius: 2px; }
 
-  /* The box shrinks to keep a portrait clip under 70vh, so the overlay canvas
-     still covers exactly the video. --aspect is set from the clip. */
+  /* The player is as wide as the clip allows at --video-h tall, so the overlay
+     canvas still covers exactly the video. --aspect is set from the clip. */
+  .player {
+    container-type: inline-size;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: min(100%, calc(var(--video-h-land) * var(--aspect, 1.78)));
+    margin: 0 auto 24px; /* keeps the next panel past the fold */
+  }
   .video {
     position: relative;
-    width: 100%;
-    max-width: calc(70vh * var(--aspect, 1.78));
-    margin-inline: auto;
     overflow: hidden;
     border: 1px solid var(--line);
     border-radius: 12px;
@@ -122,36 +160,107 @@
   }
   video { display: block; width: 100%; height: auto; cursor: pointer; }
   .video canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  .hud { position: absolute; border-radius: 8px; background: var(--hud); color: #fff; }
-  .clock { top: 14px; left: 14px; padding: 6px 12px; font: 700 26px/1.2 var(--mono); font-variant-numeric: tabular-nums; pointer-events: none; }
-  .live { top: 14px; right: 14px; display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; pointer-events: none; }
-  .live .eyebrow { font-size: 11px; }
-  .live .count { font: 700 22px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
-  .live .total { font-size: 16px; color: var(--muted); }
-  .play { left: 14px; bottom: 14px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 22px; cursor: pointer; }
-  .overlay-control { right: 14px; bottom: 14px; display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; }
+  .hud { position: absolute; border-radius: 8px; background: var(--hud); color: var(--text); }
+  .clock { top: 12px; left: 12px; padding: 4px 12px; font: 500 24px/32px var(--mono); font-variant-numeric: tabular-nums; pointer-events: none; }
+
+  /* Swim figures sit on the video like a broadcast readout: label left,
+     race-clock figure right. The live stroke count is the one aqua number. */
+  .stats {
+    top: 12px;
+    right: 12px;
+    display: grid;
+    grid-template-columns: auto auto;
+    align-items: baseline;
+    column-gap: 20px;
+    margin: 0;
+    padding: 8px 12px;
+    pointer-events: none;
+  }
+  .stat { display: contents; }
+  .stat dt { font-size: 13px; line-height: 28px; color: var(--secondary); }
+  .stat dd { margin: 0; text-align: right; font: 500 20px/28px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .stat dd .unit { font-size: 13px; }
+  .stat .live-count { color: var(--accent); }
+  .stat .total { color: var(--muted); }
+  .player > .note { margin: 0; }
+
+  /* A narrow or portrait clip has no room for the readout, so it becomes a
+     strip under the video. */
+  @container (max-width: 560px) {
+    .stats {
+      position: static;
+      grid-template-columns: repeat(4, auto);
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--panel);
+    }
+    .stat { display: block; }
+    .stat dt { font-size: 12px; line-height: 16px; white-space: nowrap; }
+    .stat dd { margin-top: 4px; text-align: left; font-size: 18px; line-height: 24px; }
+  }
+  @container (max-width: 400px) {
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  /* A portrait clip leaves the page's sides empty, so on wider screens the
+     figures move into a column beside the video, which keeps the full
+     --video-h height. */
+  @media (min-width: 640px) {
+    /* The player always claims the whole first screen, so a clip too wide to
+       reach full height still keeps pose tracking past the fold. The video
+       stays at the top: the metrics readout is positioned from there. */
+    .player { min-height: var(--video-h); }
+    .player.portrait {
+      display: grid;
+      width: min(100%, calc(var(--video-h) * var(--aspect) + 344px));
+      grid-template-columns: minmax(0, calc(var(--video-h) * var(--aspect))) minmax(240px, 1fr);
+      grid-template-rows: auto 1fr;
+      gap: 12px 24px;
+      align-items: start;
+    }
+    .player.portrait .video { grid-row: 1 / span 2; }
+    .player.portrait .stats {
+      position: static;
+      grid-template-columns: 1fr;
+      gap: 20px;
+      padding: 20px 24px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--panel);
+    }
+    .player.portrait .stat { display: block; }
+    .player.portrait .stat dt { font-size: 13px; line-height: 20px; }
+    .player.portrait .stat dd { margin-top: 4px; text-align: left; font-size: 32px; line-height: 1.1; }
+    .player.portrait .stat dd .unit { font-size: 14px; }
+  }
+  .play { left: 12px; bottom: 12px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 22px; cursor: pointer; transition: background-color 150ms var(--ease); }
+  .play:hover { background: rgba(19, 41, 58, 0.92); }
+  .overlay-control { right: 12px; bottom: 12px; display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; font-size: 13px; color: var(--secondary); }
   .overlay-control select { min-height: 36px; border: 0; border-radius: 4px; background: var(--control); color: var(--text); font: inherit; padding: 0 8px; cursor: pointer; }
-  .overlay-control select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .overlay-control select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .play svg { width: 18px; height: 18px; fill: currentColor; }
   .play .icon-pause, .play.playing .icon-play { display: none; }
   .play.playing .icon-pause { display: block; }
 
-  .status { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(95, 211, 168, 0.12); color: var(--good); font-size: 13px; font-weight: 600; }
-  .status.warn { background: rgba(255, 181, 71, 0.12); color: var(--warn); }
-  .status svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+  .status { display: inline-flex; align-items: center; gap: 8px; color: var(--good); font-size: 13px; font-weight: 500; }
+  .status.warn { color: var(--warn); }
+  .status svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
   .status .icon-warn, .status.warn .icon-ok { display: none; }
   .status.warn .icon-warn { display: block; }
 
-  #signalChart { display: block; width: 100%; height: 150px; border-radius: 8px; background: var(--inset); cursor: pointer; }
-  .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 8px; font-size: 12px; color: var(--muted); }
-  .legend i { display: inline-block; width: 14px; height: 3px; margin-right: 6px; border-radius: 2px; vertical-align: middle; }
-  .legend i.tick { width: 1px; height: 12px; margin-right: 8px; border-radius: 0; background: var(--muted); }
-  .legend i.shade { width: 12px; height: 12px; background: rgba(255, 255, 255, 0.08); }
+  #signalChart { display: block; width: 100%; height: 184px; border-radius: 8px; background: var(--inset); cursor: pointer; }
+  .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 16px; height: 3px; margin-right: 8px; border-radius: 2px; vertical-align: middle; }
+  .legend i.tick { width: 1px; height: 12px; border-radius: 0; background: var(--muted); }
+  .legend i.shade { width: 12px; height: 12px; background: rgba(255, 255, 255, 0.06); }
 
-  .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 56px 24px; border: 1.5px dashed var(--control-line); border-radius: 12px; background: var(--panel); text-align: center; }
-  .empty svg { width: 32px; height: 32px; fill: none; stroke: var(--accent); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
-  .empty h2 { margin-top: 4px; font-size: 18px; font-weight: 600; }
-  .empty p { max-width: 460px; margin: 0; font-size: 14px; color: var(--muted); }
+  .empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 64px 24px; border: 1px dashed var(--control-line); border-radius: 12px; background: var(--panel); text-align: center; }
+  .empty svg { width: 32px; height: 32px; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .empty h2 { margin-top: 4px; font-size: 18px; font-weight: 500; }
+  .empty p { max-width: 460px; margin: 0; font-size: 14px; color: var(--secondary); }
 </style>
 </head>
 <body>
@@ -184,51 +293,43 @@
     <progress id="progressBar" value="0" max="1"></progress>
   </section>
 
-  <section id="strokeSection" class="panel" aria-labelledby="swimTitle" hidden>
-    <div class="panel-head">
-      <h2 id="swimTitle" class="eyebrow">Swim metrics</h2>
+  <section id="playbackSection" class="player" aria-label="Video with swimming overlay" hidden>
+    <div class="video">
+      <video id="video" muted playsinline></video>
+      <canvas id="overlay" aria-hidden="true"></canvas>
+      <div class="hud clock" id="hudClock"></div>
+      <button id="playBtn" class="hud play" type="button" aria-label="Play">
+        <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z" /></svg>
+        <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z" /></svg>
+      </button>
+      <label class="hud overlay-control">
+        Overlay
+        <select id="overlayMode" autocomplete="off">
+          <option value="off" selected>Off</option>
+          <option value="arms">Arms</option>
+          <option value="full">Full pose</option>
+        </select>
+      </label>
     </div>
-    <div class="metrics">
-      <div class="metric">
-        <div class="label">Strokes</div>
-        <div class="value" id="sCount"></div>
+    <dl class="hud stats" aria-label="Swim metrics">
+      <div class="stat">
+        <dt>Strokes</dt>
+        <dd><span class="live-count" id="hudStrokes"></span><span class="total"> / <span id="hudTotal"></span></span></dd>
       </div>
-      <div class="metric">
-        <div class="label">Stroke rate</div>
-        <div class="value"><span id="sRate"></span><span class="unit">/min</span></div>
+      <div class="stat">
+        <dt>Stroke rate</dt>
+        <dd><span id="sRate"></span><span class="unit">/min</span></dd>
       </div>
-      <div class="metric">
-        <div class="label">Time per stroke</div>
-        <div class="value"><span id="sInterval"></span><span class="unit">s</span></div>
+      <div class="stat">
+        <dt>Per stroke</dt>
+        <dd><span id="sInterval"></span><span class="unit">s</span></dd>
       </div>
-      <div class="metric">
-        <div class="label">Swim time</div>
-        <div class="value" id="sSwimTime"></div>
+      <div class="stat">
+        <dt>Swim time</dt>
+        <dd id="sSwimTime"></dd>
       </div>
-    </div>
+    </dl>
     <p class="note" id="sNote"></p>
-  </section>
-
-  <section id="playbackSection" class="video" aria-label="Video with swimming overlay" hidden>
-    <video id="video" muted playsinline></video>
-    <canvas id="overlay" aria-hidden="true"></canvas>
-    <label class="hud overlay-control">
-      Overlay
-      <select id="overlayMode">
-        <option value="arms" selected>Arms</option>
-        <option value="full">Full pose</option>
-        <option value="off">Off</option>
-      </select>
-    </label>
-    <div class="hud clock" id="hudClock"></div>
-    <div class="hud live">
-      <span class="eyebrow">Strokes</span>
-      <span class="count"><span id="hudStrokes"></span><span class="total"> / <span id="hudTotal"></span></span></span>
-    </div>
-    <button id="playBtn" class="hud play" type="button" aria-label="Play">
-      <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z" /></svg>
-      <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z" /></svg>
-    </button>
   </section>
 
   <section id="reportSection" class="panel" aria-labelledby="trackingTitle" hidden>
@@ -999,7 +1100,6 @@ const hudStrokes = el("hudStrokes");
 const reportSection = el("reportSection");
 const emptySection = el("emptySection");
 const exportBtn = el("exportBtn");
-const strokeSection = el("strokeSection");
 const signalChart = el("signalChart");
 
 // Chart and overlay colors come from the stylesheet, so they match the legend.
@@ -1009,6 +1109,8 @@ const WRIST_COLORS = {
   r_wrist: css.getPropertyValue("--right").trim(),
 };
 const MUTED_COLOR = css.getPropertyValue("--muted").trim();
+const TEXT_COLOR = css.getPropertyValue("--text").trim();
+const MONO_FONT = css.getPropertyValue("--mono").trim();
 
 let landmarker = null;
 let objectUrl = null;
@@ -1047,7 +1149,6 @@ function resetForNewVideo(label) {
   frames = [];
   lastResult = null;
   reportSection.hidden = true;
-  strokeSection.hidden = true;
   playbackSection.hidden = true;
   emptySection.hidden = false;
   fileName.textContent = label;
@@ -1112,7 +1213,6 @@ async function runTrackingInner() {
   fileInput.disabled = true;
   progressSection.hidden = false;
   reportSection.hidden = true;
-  strokeSection.hidden = true;
   playbackSection.hidden = true;
   emptySection.hidden = true;
 
@@ -1193,7 +1293,6 @@ function setMetric(id, text) {
 }
 
 function showStrokes(s) {
-  el("sCount").textContent = s.strokeCount;
   setMetric("sRate", s.rateSpm ? s.rateSpm.toFixed(0) : null);
   setMetric("sInterval", s.strokeIntervalS ? s.strokeIntervalS.toFixed(2) : null);
   el("sSwimTime").textContent = fmtClock((s.activeWindow.endMS - s.activeWindow.startMS) / 1000, Math.round);
@@ -1219,7 +1318,6 @@ function showStrokes(s) {
   const note = el("sNote");
   note.textContent = notes.join(" ");
   note.classList.toggle("warn", warn);
-  strokeSection.hidden = false;
 }
 
 // Stroke count at a playback time, from the per-stroke timestamps (so in
@@ -1256,15 +1354,15 @@ function drawSignalChart(ctx, w, h, result, currentS) {
 
   ctx.clearRect(0, 0, w, h);
 
-  ctx.fillStyle = "rgba(255,255,255,0.08)";
+  ctx.fillStyle = "rgba(255,255,255,0.06)";
   const { startMS, endMS } = strokes.activeWindow;
   ctx.fillRect(x(0), 0, x(startMS) - x(0), h);
   ctx.fillRect(x(endMS), 0, x(durationMS) - x(endMS), h);
 
-  ctx.strokeStyle = "rgba(255,255,255,0.22)";
+  ctx.strokeStyle = "rgba(255,255,255,0.16)";
   ctx.fillStyle = MUTED_COLOR;
   ctx.lineWidth = 1;
-  ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
+  ctx.font = `12px ${MONO_FONT}`;
   ctx.textAlign = "center";
   let counted = 0;
   for (const e of strokes.events) {
@@ -1300,7 +1398,7 @@ function drawSignalChart(ctx, w, h, result, currentS) {
     ctx.stroke();
   }
 
-  ctx.strokeStyle = "#fff";
+  ctx.strokeStyle = TEXT_COLOR;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(x(currentS * 1000), 0);
@@ -1367,7 +1465,8 @@ function frameAt(result, time) {
 
 function setupPlayback(result) {
   playbackSection.hidden = false;
-  playbackSection.style.setProperty("--aspect", result.width / result.height);
+  document.documentElement.style.setProperty("--aspect", result.width / result.height);
+  playbackSection.classList.toggle("portrait", result.height > result.width);
   el("hudTotal").textContent = result.strokes.strokeCount;
   video.currentTime = 0;
 

@@ -23,10 +23,10 @@ connection is required when the page starts.
 
 ## Playback overlay
 
-Playback defaults to **Arms**: shoulder–elbow–wrist lines with blue left and
-orange right wrist markers matching the chart. This keeps the stroke visible
-without drawing the head and torso. Use the **Overlay** menu on the video to
-switch to **Full pose** for tracking inspection, or **Off** for a clear view.
+Playback defaults to **Off**, a clear view of the swim. Use the **Overlay**
+menu on the video to switch to **Arms** (shoulder–elbow–wrist lines with blue
+left and orange right wrist markers matching the chart, without the head and
+torso) or **Full pose** for tracking inspection.
 The menu only changes the drawing; pose extraction, counting, and exports
 use all the original landmarks.
 
