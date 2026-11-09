@@ -1,7 +1,7 @@
 # SwimLab AI Web
 
 A small browser app for running MediaPipe pose tracking on a swim video,
-counting strokes from the wrist motion, reviewing the skeleton overlay,
+counting strokes from the wrist motion, reviewing the arm overlay,
 checking tracking quality, and exporting the landmarks as JSON.
 
 ## Run locally
@@ -20,6 +20,15 @@ tabs.
 
 The MediaPipe library and pose model load from their public CDNs, so an internet
 connection is required when the page starts.
+
+## Playback overlay
+
+Playback defaults to **Arms**: shoulder–elbow–wrist lines with blue left and
+orange right wrist markers matching the chart. This keeps the stroke visible
+without drawing the head and torso. Use the **Overlay** menu on the video to
+switch to **Full pose** for tracking inspection, or **Off** for a clear view.
+The menu only changes the drawing; pose extraction, counting, and exports
+use all the original landmarks.
 
 ## Stroke counting
 
