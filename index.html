@@ -17,7 +17,7 @@
     --muted: #8fa1ae;
     --accent: #5b8cff;
     --on-accent: #06101a;
-    --left: #5b8cff; /* left wrist, in the chart and on the skeleton */
+    --left: #5b8cff; /* left wrist, in the chart and overlay */
     --right: #ffa94d; /* right wrist */
     --good: #5fd3a8;
     --warn: #ffb547;
@@ -129,6 +129,9 @@
   .live .count { font: 700 22px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
   .live .total { font-size: 16px; color: var(--muted); }
   .play { left: 14px; bottom: 14px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 22px; cursor: pointer; }
+  .overlay-control { right: 14px; bottom: 14px; display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; }
+  .overlay-control select { min-height: 36px; border: 0; border-radius: 4px; background: var(--control); color: var(--text); font: inherit; padding: 0 8px; cursor: pointer; }
+  .overlay-control select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .play svg { width: 18px; height: 18px; fill: currentColor; }
   .play .icon-pause, .play.playing .icon-play { display: none; }
   .play.playing .icon-pause { display: block; }
@@ -206,9 +209,17 @@
     <p class="note" id="sNote"></p>
   </section>
 
-  <section id="playbackSection" class="video" aria-label="Video with pose overlay" hidden>
+  <section id="playbackSection" class="video" aria-label="Video with swimming overlay" hidden>
     <video id="video" muted playsinline></video>
-    <canvas id="overlay"></canvas>
+    <canvas id="overlay" aria-hidden="true"></canvas>
+    <label class="hud overlay-control">
+      Overlay
+      <select id="overlayMode">
+        <option value="arms" selected>Arms</option>
+        <option value="full">Full pose</option>
+        <option value="off">Off</option>
+      </select>
+    </label>
     <div class="hud clock" id="hudClock"></div>
     <div class="hud live">
       <span class="eyebrow">Strokes</span>
@@ -963,6 +974,9 @@ const CONNECTIONS = [
   ["l_hip", "r_hip"],
 ];
 
+// Keep the default focused on arm recovery and reach.
+const ARM_CONNECTIONS = CONNECTIONS.slice(1, 5);
+const ARM_POINTS = new Set(ARM_CONNECTIONS.flat());
 const DRAW_THRESHOLD = 0.1;
 
 const el = (id) => document.getElementById(id);
@@ -978,6 +992,7 @@ const progressLabel = el("progressLabel");
 const playbackSection = el("playbackSection");
 const video = el("video");
 const overlay = el("overlay");
+const overlayMode = el("overlayMode");
 const playBtn = el("playBtn");
 const hudClock = el("hudClock");
 const hudStrokes = el("hudStrokes");
@@ -987,7 +1002,7 @@ const exportBtn = el("exportBtn");
 const strokeSection = el("strokeSection");
 const signalChart = el("signalChart");
 
-// Chart and skeleton colors come from the stylesheet, so they match the legend.
+// Chart and overlay colors come from the stylesheet, so they match the legend.
 const css = getComputedStyle(document.documentElement);
 const WRIST_COLORS = {
   l_wrist: css.getPropertyValue("--left").trim(),
@@ -1388,30 +1403,33 @@ function setupPlayback(result) {
     ctx.clearRect(0, 0, w, h);
     const frame = frameAt(result, video.currentTime);
     const landmarks = frame?.landmarks;
-    if (landmarks) {
+    const mode = overlayMode.value;
+    if (landmarks && mode !== "off") {
+      const connections = mode === "arms" ? ARM_CONNECTIONS : CONNECTIONS;
       ctx.beginPath();
-      for (const [a, b] of CONNECTIONS) {
+      for (const [a, b] of connections) {
         const pa = landmarks[a];
         const pb = landmarks[b];
         if (!pa || !pb || pa.visibility <= DRAW_THRESHOLD || pb.visibility <= DRAW_THRESHOLD) continue;
         ctx.moveTo(pa.x * w, pa.y * h);
         ctx.lineTo(pb.x * w, pb.y * h);
       }
-      // White bones over a dark edge stay visible on both water and splash.
+      // Slim arm lines leave the swimmer visible against water and splash.
       ctx.lineCap = "round";
       ctx.strokeStyle = "rgba(0,0,0,0.45)";
-      ctx.lineWidth = 6;
+      ctx.lineWidth = mode === "arms" ? 4 : 6;
       ctx.stroke();
       ctx.strokeStyle = "#fff";
-      ctx.lineWidth = 3;
+      ctx.lineWidth = mode === "arms" ? 2 : 3;
       ctx.stroke();
 
       for (const [name, p] of Object.entries(landmarks)) {
+        if (mode === "arms" && !ARM_POINTS.has(name)) continue;
         if (p.visibility <= DRAW_THRESHOLD) continue;
         // Wrists take their line colors from the chart.
         const wristColor = WRIST_COLORS[name];
         ctx.beginPath();
-        ctx.arc(p.x * w, p.y * h, wristColor ? 6 : 4, 0, Math.PI * 2);
+        ctx.arc(p.x * w, p.y * h, wristColor ? 6 : (mode === "arms" ? 2.5 : 4), 0, Math.PI * 2);
         ctx.fillStyle = wristColor ?? "#fff";
         ctx.fill();
         ctx.lineWidth = wristColor ? 2 : 1.5;
