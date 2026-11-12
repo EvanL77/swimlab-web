@@ -1,0 +1,243 @@
+{
+  "note": "Hand labels for the NESCAC 2026 livestream clips in data/clips/livestream (gitignored). Freestyle only. Lanes are numbered from the top of the frame (lane 1 = far side, lane 8 = near side). One entry per 25 yd length, in clip order: lap time in seconds and strokes (every hand entry = 1 stroke).",
+  "pool": "25 yd",
+  "clips": {
+    "1000FR-NESCAC26-last100.mov": {
+      "race": "Men 1000 free, event 12, heat 1",
+      "covers": "last 100 yd (lengths 37-40)",
+      "lanes": {
+        "4": {
+          "swimmer": "Lyons, Evan (CONN)",
+          "lengths": [
+            {
+              "lap_s": 13.55,
+              "strokes": 14
+            },
+            {
+              "lap_s": 13.43,
+              "strokes": 14
+            },
+            {
+              "lap_s": 13.71,
+              "strokes": 14
+            },
+            {
+              "lap_s": 13.11,
+              "strokes": 16
+            }
+          ],
+          "touches_video_s_by_eye": [
+            0,
+            14,
+            27,
+            41
+          ],
+          "touches_video_s": [
+            0.49,
+            14.04,
+            27.47,
+            41.18,
+            54.29
+          ],
+          "touches_note": "Wall touches at the start of each length plus the finish, in video seconds. Anchored on the frame where lane 4's 27.00 split (race time 8:43.901) appears on the scoreboard overlay, 27.47 s; the others follow from the lap times. The overlay may lag the touchpad slightly, so treat these as upper bounds within about 0.1 s. They agree with the by-eye seconds.",
+          "check": "Lengths 1+2 = 26.98 s; the scoreboard shows a 27.00 split for lane 4 in this clip."
+        }
+      }
+    },
+    "200FR-NESCAC26.mov": {
+      "race": "Men 200 free, event 15, heat 3",
+      "covers": "full race (8 lengths)",
+      "lanes": {
+        "8": {
+          "swimmer": "Miller, Aiden (CONN)",
+          "lengths": [
+            {
+              "strokes": 8,
+              "lap_s_by_hand": 10.73,
+              "end_frame": 708,
+              "end_video_s": 12.98
+            },
+            {
+              "strokes": 12,
+              "lap_s_by_hand": 12.55,
+              "end_frame": 1353,
+              "end_video_s": 25.43,
+              "board_race_s": 23.728,
+              "board_video_s": 25.17,
+              "exclude": true,
+              "exclude_reason": "The screen recording freezes and skips 1.03 s of video after 14.94 s, inside this length. Stroke count kept for reference but not scored."
+            },
+            {
+              "strokes": 14,
+              "lap_s_by_hand": 12.56,
+              "end_frame": 2061,
+              "end_video_s": 38.02
+            },
+            {
+              "strokes": 14,
+              "lap_s_by_hand": 12.38,
+              "end_frame": 2744,
+              "end_video_s": 50.23,
+              "board_race_s": 48.678,
+              "board_video_s": 50.12
+            },
+            {
+              "strokes": 14,
+              "lap_s_by_hand": 12.9,
+              "end_frame": 3470,
+              "end_video_s": 63.2
+            },
+            {
+              "strokes": 14,
+              "lap_s_by_hand": 12.76,
+              "end_frame": 4167,
+              "end_video_s": 75.71,
+              "board_race_s": 74.398,
+              "board_video_s": 75.84
+            },
+            {
+              "strokes": 15,
+              "lap_s_by_hand": 12.71,
+              "end_frame": 4914,
+              "end_video_s": 89.03
+            },
+            {
+              "strokes": 15,
+              "lap_s_by_hand": 12.96,
+              "board_race_s": 99.667,
+              "board_video_s": 101.11
+            }
+          ]
+        },
+        "7": {
+          "swimmer": "Chambon, Loui (HAM)",
+          "lengths": [
+            {
+              "strokes": 10,
+              "lap_s_by_hand": 10.68,
+              "end_frame": 688,
+              "end_video_s": 12.63
+            },
+            {
+              "strokes": 12,
+              "lap_s_by_hand": 12.36,
+              "end_frame": 1331,
+              "end_video_s": 25.04,
+              "board_race_s": 23.407,
+              "board_video_s": 24.85,
+              "exclude": true,
+              "exclude_reason": "The screen recording freezes and skips 1.03 s of video after 14.94 s, inside this length. Stroke count kept for reference but not scored."
+            },
+            {
+              "strokes": 15,
+              "lap_s_by_hand": 12.35,
+              "end_frame": 2024,
+              "end_video_s": 37.34
+            },
+            {
+              "strokes": 15,
+              "lap_s_by_hand": 12.21,
+              "end_frame": 2712,
+              "end_video_s": 49.67,
+              "board_race_s": 48.066,
+              "board_video_s": 49.51
+            },
+            {
+              "strokes": 15,
+              "lap_s_by_hand": 13.06,
+              "end_frame": 3435,
+              "end_video_s": 62.57
+            },
+            {
+              "strokes": 15,
+              "lap_s_by_hand": 13.06,
+              "end_frame": 4169,
+              "end_video_s": 75.74,
+              "board_race_s": 74.017,
+              "board_video_s": 75.46
+            },
+            {
+              "strokes": 16,
+              "lap_s_by_hand": 13.26,
+              "end_frame": 4917,
+              "end_video_s": 89.08
+            },
+            {
+              "strokes": 17,
+              "lap_s_by_hand": 12.91,
+              "board_race_s": 100.188,
+              "board_video_s": 101.63
+            }
+          ]
+        },
+        "4": {
+          "swimmer": "Goepfrich, Jack (AMHE)",
+          "lengths": [
+            {
+              "strokes": 10,
+              "lap_s_by_hand": 9.81,
+              "end_frame": 660,
+              "end_video_s": 12.15
+            },
+            {
+              "strokes": 12,
+              "lap_s_by_hand": 12.13,
+              "end_frame": 1277,
+              "end_video_s": 24.06,
+              "board_race_s": 22.371,
+              "board_video_s": 23.81,
+              "exclude": true,
+              "exclude_reason": "The screen recording freezes and skips 1.03 s of video after 14.94 s, inside this length. Stroke count kept for reference but not scored."
+            },
+            {
+              "strokes": 13,
+              "lap_s_by_hand": 12.15,
+              "end_frame": 1960,
+              "end_video_s": 36.17
+            },
+            {
+              "strokes": 14,
+              "lap_s_by_hand": 12.35,
+              "end_frame": 2644,
+              "end_video_s": 48.42,
+              "board_race_s": 46.911,
+              "board_video_s": 48.35
+            },
+            {
+              "strokes": 14,
+              "lap_s_by_hand": 12.51,
+              "end_frame": 3345,
+              "end_video_s": 60.95
+            },
+            {
+              "strokes": 14,
+              "lap_s_by_hand": 12.55,
+              "end_frame": 4046,
+              "end_video_s": 73.56,
+              "board_race_s": 71.991,
+              "board_video_s": 73.43
+            },
+            {
+              "strokes": 15,
+              "lap_s_by_hand": 12.63,
+              "end_frame": 4757,
+              "end_video_s": 86.21
+            },
+            {
+              "strokes": 17,
+              "lap_s_by_hand": 12.91,
+              "board_race_s": 97.301,
+              "board_video_s": 98.74
+            }
+          ]
+        }
+      },
+      "timing_note": "end_frame is the frame Evan marked as the end of each length (flip or touch), 0-based, converted to video seconds with the file's own frame timestamps (variable frame rate, about 56 fps; the recording drops 1.03 s of video after 14.94 s). board_race_s is the cumulative 50 time from the scoreboard overlay (touchpad), and board_video_s = board_race_s + 1.44: lane 4's four splits post on the overlay at video 23.81, 48.32, 73.43 and 98.75 s, a constant 1.44 s after race time, which also puts the start at about video 1.44 s if the dropped second is real time. Use board times as the truth at the 50s, end_frame at the 25s. Marked frames land within about 0.3 s of the board. lap_s_by_hand is Evan's hand timing: its first lap is about 0.45 s shorter than the board implies (timed from leaving the blocks, not the start signal), and individual laps differ from the board by up to 0.4 s."
+    },
+    "400IM-NESCAC26-last100.mov": {
+      "race": "Men 400 IM, event 14, heat 3",
+      "covers": "last 100 yd, freestyle leg (lengths 13-16)",
+      "lanes": {}
+    }
+  }
+}
