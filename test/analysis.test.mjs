@@ -146,3 +146,87 @@ for (const [name, want] of Object.entries(expected)) {
     });
   });
 }
+
+test("live metrics follow playback and settle on the whole-swim figures", () => {
+  const { liveStrokeMetrics } = analysis;
+  // Strokes every 1.0 s, then every 0.5 s, with one 3 s tracking gap between.
+  const strokes = {
+    activeWindow: { startMS: 1000, endMS: 10000 },
+    strokeTimesMS: [2000, 3000, 4000, 7000, 7500, 8000, 8500],
+    rateSpm: 80,
+    strokeIntervalS: 0.75,
+  };
+  const at = (ms) => liveStrokeMetrics(strokes, ms);
+
+  assert.deepEqual(at(0), { final: false, strokeCount: 0, rateSpm: null, strokeIntervalS: null, swimTimeS: 0 });
+  assert.equal(at(2500).rateSpm, null, "one stroke gives no interval yet");
+  assert.equal(at(2500).swimTimeS, 1.5);
+  assert.equal(at(4000).strokeCount, 3);
+  assert.equal(at(4000).rateSpm, 60);
+  assert.equal(at(7200).rateSpm, 60, "the gap interval is skipped, not averaged in");
+  assert.equal(at(8600).rateSpm, 120, "rate follows the recent strokes");
+  assert.deepEqual(at(12000), { final: true, strokeCount: 7, rateSpm: 80, strokeIntervalS: 0.75, swimTimeS: 9 });
+});
+
+test("stroke rate series skips gaps and measures variation and fade", () => {
+  const { strokeRateSeries } = analysis;
+  const event = (tMS, contribution = 1) => ({ tMS, contribution });
+  // Six strokes 1.0 s apart, a 4 s tracking gap, then six 1.25 s apart.
+  const times = [0, 1000, 2000, 3000, 4000, 5000, 9000, 10250, 11500, 12750, 14000, 15250];
+  const series = strokeRateSeries({ events: times.map((t) => event(t)), strokeIntervalS: 1.1 });
+
+  assert.equal(series.points.length, 10, "the gap interval is not a point");
+  assert.deepEqual(series.points.map((p) => p.afterGap), [true, false, false, false, false, true, false, false, false, false]);
+  assert.equal(series.points[4].smoothedRateSpm, 60);
+  assert.equal(series.points[5].smoothedRateSpm, 48, "smoothing restarts after the gap");
+  assert.equal(series.minRateSpm, 48);
+  assert.equal(series.maxRateSpm, 60);
+  assert.equal(series.startRateSpm, 60);
+  assert.equal(series.endRateSpm, 48);
+  assert.ok(Math.abs(series.fadePct - -20) < 1e-9);
+  assert.ok(Math.abs(series.variationPct - (100 * 0.125) / 1.125) < 1e-9);
+
+  // Whole arm cycles count as two strokes each: 2 s apart is 60 strokes/min.
+  const cycles = strokeRateSeries({ events: [0, 2000, 4000].map((t) => event(t, 2)), strokeIntervalS: 1 });
+  assert.deepEqual(cycles.points.map((p) => p.rateSpm), [60, 60]);
+  assert.equal(cycles.fadePct, null, "too few strokes for a fade");
+  assert.equal(cycles.variationPct, null);
+
+  assert.deepEqual(strokeRateSeries({ events: [], strokeIntervalS: null }).points, []);
+});
+
+test("edits and flags: a missed stroke is flagged, and adding it clears the flag", () => {
+  const { editStrokes, strokeFlags } = analysis;
+  // Strokes 1 s apart with one missing at 4 s and a double count at 7.3 s.
+  const times = [1000, 2000, 3000, 5000, 6000, 7000, 7300, 8000];
+  const base = {
+    strokeTimesMS: times,
+    strokeIntervalS: 1,
+    rateSpm: 60,
+    strokeCount: times.length,
+    activeWindow: { startMS: 500, endMS: 8500 },
+    events: times.map((tMS) => ({ tMS, contribution: 1, peaks: [], strokeTimesMS: [tMS] })),
+    trace: { wrists: {} },
+  };
+  assert.equal(editStrokes(base, [], []), base, "no edits returns the analysis untouched");
+
+  const flags = strokeFlags(base, base);
+  assert.deepEqual(flags.map((f) => f.id), ["gap:3000:5000", "short:7300"]);
+  assert.equal(flags[0].missing, 1);
+  assert.deepEqual(flags[0].suggestedMS, [4000]);
+  assert.deepEqual(flags[1].removeMS, [7300]);
+
+  const fixed = editStrokes(base, flags[0].suggestedMS, flags[1].removeMS);
+  assert.deepEqual(fixed.strokeTimesMS, [1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000]);
+  assert.equal(fixed.strokeCount, 8);
+  assert.equal(fixed.rateSpm, 60);
+  assert.deepEqual(strokeFlags(base, fixed), []);
+
+  // A stroke added outside the detected swim stretches the swim to cover it.
+  assert.equal(editStrokes(base, [9500], []).activeWindow.endMS, 9500);
+
+  // A three-interval hole suggests two evenly spaced strokes.
+  const hole = strokeFlags(base, { ...base, strokeTimesMS: [1000, 2000, 5000, 6000] });
+  assert.equal(hole[0].missing, 2);
+  assert.deepEqual(hole[0].suggestedMS, [3000, 4000]);
+});

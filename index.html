@@ -182,7 +182,24 @@
   .stat dd .unit { font-size: 13px; }
   .stat .live-count { color: var(--accent); }
   .stat .total { color: var(--muted); }
-  .player > .note { margin: 0; }
+  .aside { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .aside > .note { margin: 0; }
+
+  /* Review bar: where the count is doubtful, the swimmer decides. */
+  .review { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .review-text { flex: 1 1 240px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--secondary); }
+  .review-text strong { font-weight: 500; color: var(--good); font-variant-numeric: tabular-nums; }
+  .review-text strong.warn { color: var(--warn); }
+  .review-text span:empty { display: none; }
+  .review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  /* Time bar: drag to scrub, with every counted stroke marked on it. */
+  .timeline-row { flex: 1 1 100%; min-width: 0; display: flex; align-items: center; gap: 8px; }
+  /* width: 0 keeps the canvas's pixel size (set in script) out of layout;
+     otherwise the bar could never shrink below the size it was last drawn at. */
+  #timeline { flex: 1 1 0; width: 0; min-width: 0; height: 44px; border-radius: 8px; background: var(--inset); cursor: ew-resize; touch-action: none; }
+  #timeline:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .button.step { flex: none; width: 44px; padding: 0; justify-content: center; }
+  .review-actions.edit { flex: 1 1 100%; padding-top: 12px; border-top: 1px solid var(--line); }
 
   /* A narrow or portrait clip has no room for the readout, so it becomes a
      strip under the video. */
@@ -251,10 +268,13 @@
   .status .icon-warn, .status.warn .icon-ok { display: none; }
   .status.warn .icon-warn { display: block; }
 
-  #signalChart { display: block; width: 100%; height: 184px; border-radius: 8px; background: var(--inset); cursor: pointer; }
+  #signalChart, #rateChart { display: block; width: 100%; height: 184px; border-radius: 8px; background: var(--inset); cursor: pointer; }
   .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; font-size: 12px; color: var(--muted); }
   .legend i { display: inline-block; width: 16px; height: 3px; margin-right: 8px; border-radius: 2px; vertical-align: middle; }
   .legend i.tick { width: 1px; height: 12px; border-radius: 0; background: var(--muted); }
+  .legend i.dot { width: 6px; height: 6px; border-radius: 3px; background: var(--muted); }
+  .legend i.dash { height: 0; border-top: 1px dashed var(--secondary); border-radius: 0; }
+  .legend i.flag { width: 12px; height: 12px; background: rgba(240, 179, 74, 0.3); border-left: 2px solid var(--warn); border-radius: 0; }
   .legend i.shade { width: 12px; height: 12px; background: rgba(255, 255, 255, 0.06); }
 
   .empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 64px 24px; border: 1px dashed var(--control-line); border-radius: 12px; background: var(--panel); text-align: center; }
@@ -276,7 +296,7 @@
         Choose video
         <input type="file" id="fileInput" class="visually-hidden" accept="video/*" />
       </label>
-      <button id="runBtn" class="button primary" type="button" disabled>Run tracking</button>
+      <button id="runBtn" class="button primary" type="button" disabled>Analyze</button>
     </div>
   </header>
 
@@ -329,7 +349,77 @@
         <dd id="sSwimTime"></dd>
       </div>
     </dl>
-    <p class="note" id="sNote"></p>
+    <div class="aside">
+      <div class="review" aria-label="Check the stroke count">
+        <div class="timeline-row">
+          <button id="stepBack" class="button step" type="button" aria-label="Back one frame">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6l-6 6 6 6" /></svg>
+          </button>
+          <canvas id="timeline" tabindex="0" role="slider" aria-label="Video position; strokes are marked" aria-valuemin="0"></canvas>
+          <button id="stepFwd" class="button step" type="button" aria-label="Forward one frame">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6" /></svg>
+          </button>
+        </div>
+        <div class="review-text" aria-live="polite">
+          <strong id="reviewStatus"></strong>
+          <span id="reviewQuestion"></span>
+        </div>
+        <div class="review-actions">
+          <button id="reviewStart" class="button primary" type="button">Review</button>
+          <button id="reviewYes" class="button" type="button"></button>
+          <button id="reviewNo" class="button" type="button"></button>
+          <button id="reviewReplay" class="button" type="button">Replay</button>
+          <button id="reviewSkip" class="button" type="button">Skip</button>
+          <button id="editToggle" class="button step" type="button" aria-pressed="false" aria-label="Edit strokes" title="Edit strokes">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19z" /><path d="M14 6.5l3.5 3.5" /></svg>
+            <span id="editToggleLabel" hidden>Done</span>
+          </button>
+        </div>
+        <div class="review-actions edit" id="editActions" hidden>
+          <button id="addStrokeBtn" class="button" type="button">Add stroke here</button>
+          <button id="removeStrokeBtn" class="button" type="button">Remove stroke here</button>
+          <button id="resetEditsBtn" class="button" type="button" hidden>Undo all</button>
+        </div>
+      </div>
+      <p class="note" id="sNote"></p>
+    </div>
+  </section>
+
+  <section id="rateSection" class="panel" aria-labelledby="rateTitle" hidden>
+    <div class="panel-head">
+      <h2 id="rateTitle" class="eyebrow">Stroke rate</h2>
+      <span class="muted">Strokes per minute through the swim</span>
+    </div>
+    <canvas id="rateChart" role="img" aria-label="Stroke rate over time; click to seek"></canvas>
+    <div class="legend">
+      <span><i style="background: var(--accent)"></i>Rate over the last 3 strokes</span>
+      <span><i class="dot"></i>Each stroke</span>
+      <span><i class="dash"></i>Average</span>
+      <span class="push">Click the chart to jump</span>
+    </div>
+    <div class="metrics small">
+      <div class="metric">
+        <div class="label">Average</div>
+        <div class="value"><span id="rAvg"></span><span class="unit">/min</span></div>
+        <div class="sub">whole swim</div>
+      </div>
+      <div class="metric">
+        <div class="label">Range</div>
+        <div class="value"><span id="rRange"></span><span class="unit">/min</span></div>
+        <div class="sub">slowest to fastest</div>
+      </div>
+      <div class="metric">
+        <div class="label">Tempo variation</div>
+        <div class="value"><span id="rVariation"></span><span class="unit">%</span></div>
+        <div class="sub">lower is steadier</div>
+      </div>
+      <div class="metric">
+        <div class="label">Start to finish</div>
+        <div class="value"><span id="rFade"></span><span class="unit">%</span></div>
+        <div class="sub" id="rFadeSub"></div>
+      </div>
+    </div>
+    <p class="note" id="rNote" hidden></p>
   </section>
 
   <section id="reportSection" class="panel" aria-labelledby="trackingTitle" hidden>
@@ -347,6 +437,7 @@
       <span><i style="background: var(--left)"></i>Left wrist</span>
       <span><i style="background: var(--right)"></i>Right wrist</span>
       <span><i class="tick"></i>Stroke</span>
+      <span><i class="flag"></i>Needs a check</span>
       <span><i class="shade"></i>Outside active swim</span>
       <span class="push">Click the chart to jump</span>
     </div>
@@ -834,16 +925,13 @@ const SwimLabAnalysis = (() => {
     // the clip ends), so the live count advances by one near each stroke
     // instead of jumping by two at once.
     const activeEndMS = frames[Math.min(a1, frames.length - 1)].tMS;
-    const strokeTimesMS = [];
-    groups.forEach((peaks, i) => {
+    const eventStrokeTimesMS = groups.map((peaks, i) => {
       const peakMS = peaks[0].tMS;
-      strokeTimesMS.push(peakMS);
-      if (contribution === 2) {
-        const nextMS = i + 1 < groups.length ? groups[i + 1][0].tMS : null;
-        strokeTimesMS.push(nextMS !== null ? (peakMS + nextMS) / 2 : Math.min(peakMS + strokeIntervalS * 1000, activeEndMS));
-      }
+      if (contribution === 1) return [peakMS];
+      const nextMS = i + 1 < groups.length ? groups[i + 1][0].tMS : null;
+      return [peakMS, nextMS !== null ? (peakMS + nextMS) / 2 : Math.min(peakMS + strokeIntervalS * 1000, activeEndMS)];
     });
-    strokeTimesMS.sort((a, b) => a - b);
+    const strokeTimesMS = eventStrokeTimesMS.flat().sort((a, b) => a - b);
 
     return {
       strokeCount: groups.length * contribution,
@@ -872,7 +960,7 @@ const SwimLabAnalysis = (() => {
           bestWristGapS <= TRACKING_GATE.maxBestWristGapS,
       },
       rawPeakCount: allPeaks.length,
-      events: groups.map((peaks) => ({ tMS: peaks[0].tMS, contribution, peaks })),
+      events: groups.map((peaks, i) => ({ tMS: peaks[0].tMS, contribution, peaks, strokeTimesMS: eventStrokeTimesMS[i] })),
       strokeTimesMS,
       trace: {
         combinedRaw,
@@ -888,6 +976,185 @@ const SwimLabAnalysis = (() => {
     };
   }
 
+  // Metrics as they stand at a playback time, for a readout that follows the
+  // video. Rate is the mean of the last few stroke intervals, so it moves with
+  // the swimmer's tempo; intervals that span a tracking gap (>= 2x the overall
+  // interval, as in analyzeStrokes) are left out. Once the swim is over the
+  // readout settles on the whole-swim figures.
+  const LIVE_RATE_INTERVALS = 3;
+
+  function liveStrokeMetrics(strokes, timeMS) {
+    const { startMS, endMS } = strokes.activeWindow;
+    const times = strokes.strokeTimesMS;
+    let count = 0;
+    while (count < times.length && times[count] <= timeMS) count += 1;
+
+    const final = timeMS >= endMS;
+    const swimTimeS = (Math.min(Math.max(timeMS, startMS), endMS) - startMS) / 1000;
+    if (final) {
+      return { final, strokeCount: count, rateSpm: strokes.rateSpm, strokeIntervalS: strokes.strokeIntervalS, swimTimeS };
+    }
+
+    const recent = [];
+    for (let i = count - 1; i >= 1 && recent.length < LIVE_RATE_INTERVALS; i--) {
+      const interval = (times[i] - times[i - 1]) / 1000;
+      if (strokes.strokeIntervalS && interval >= 2 * strokes.strokeIntervalS) continue;
+      recent.push(interval);
+    }
+    const strokeIntervalS = recent.length ? mean(recent) : null;
+    return { final, strokeCount: count, rateSpm: strokeIntervalS ? 60 / strokeIntervalS : null, strokeIntervalS, swimTimeS };
+  }
+
+  // Stroke rate through the swim, one point per counted event from the second
+  // on. Built from the detected events rather than strokeTimesMS: in cycle
+  // regime every other stroke time is an estimate, which would fake a perfectly
+  // even tempo. Intervals spanning a tracking gap are dropped, as above, and
+  // the smoothed line restarts after one.
+  //   variationPct: spread of the stroke intervals (std / mean)
+  //   fadePct: rate in the last third of the intervals against the first third
+  const FADE_MIN_INTERVALS = 6;
+
+  function strokeRateSeries(strokes) {
+    const events = strokes.events;
+    const points = [];
+    let run = [];
+    for (let i = 1; i < events.length; i++) {
+      const intervalS = (events[i].tMS - events[i - 1].tMS) / 1000 / events[i].contribution;
+      if (strokes.strokeIntervalS && intervalS >= 2 * strokes.strokeIntervalS) {
+        run = [];
+        continue;
+      }
+      const afterGap = run.length === 0;
+      run.push(intervalS);
+      points.push({
+        tMS: events[i].tMS,
+        intervalS,
+        rateSpm: 60 / intervalS,
+        smoothedRateSpm: 60 / mean(run.slice(-LIVE_RATE_INTERVALS)),
+        afterGap,
+      });
+    }
+
+    const intervals = points.map((p) => p.intervalS);
+    const rates = points.map((p) => p.smoothedRateSpm);
+    const out = {
+      points,
+      variationPct: intervals.length >= 3 ? (100 * std(intervals)) / mean(intervals) : null,
+      minRateSpm: rates.length ? Math.min(...rates) : null,
+      maxRateSpm: rates.length ? Math.max(...rates) : null,
+      startRateSpm: null,
+      endRateSpm: null,
+      fadePct: null,
+    };
+    if (intervals.length >= FADE_MIN_INTERVALS) {
+      const third = Math.floor(intervals.length / 3);
+      out.startRateSpm = 60 / mean(intervals.slice(0, third));
+      out.endRateSpm = 60 / mean(intervals.slice(-third));
+      out.fadePct = 100 * (out.endRateSpm / out.startRateSpm - 1);
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------- review and editing
+
+  // The analysis with the swimmer's corrections applied: strokes removed and
+  // added by time. Once edited, every stroke stands on its own (no cycle
+  // doubling), and rate is re-measured from the corrected stroke times the way
+  // analyzeStrokes measures it. Unedited input is returned as is.
+  function editStrokes(base, addedMS, removedMS) {
+    if (addedMS.length === 0 && removedMS.length === 0) return base;
+    const removed = new Set(removedMS);
+    const times = [...base.strokeTimesMS.filter((t) => !removed.has(t)), ...addedMS].sort((a, b) => a - b);
+    const intervals = times.slice(1).map((t, i) => (t - times[i]) / 1000);
+    let strokeIntervalS = null;
+    if (times.length >= 3) {
+      const med = median(intervals);
+      const accepted = intervals.filter((v) => v < 2 * med);
+      if (accepted.length) strokeIntervalS = median(accepted);
+    }
+    const { activeWindow } = base;
+    return {
+      ...base,
+      edited: true,
+      strokeCount: times.length,
+      strokeTimesMS: times,
+      events: times.map((tMS) => ({ tMS, contribution: 1, peaks: [], strokeTimesMS: [tMS] })),
+      strokeIntervalS,
+      rateSpm: strokeIntervalS ? 60 / strokeIntervalS : null,
+      activeWindow: {
+        ...activeWindow,
+        startMS: Math.min(activeWindow.startMS, times[0] ?? Infinity),
+        endMS: Math.max(activeWindow.endMS, times.at(-1) ?? -Infinity),
+      },
+    };
+  }
+
+  // Spots where the count deserves a second look, for the swimmer to confirm:
+  //   gap    two strokes much further apart than the rest: one or more were
+  //          probably missed (tracking dropout, a breath, splash)
+  //   short  two strokes much closer than the rest: probably one stroke
+  //          counted twice
+  //   weak   a counted peak that only just cleared the prominence threshold
+  // `base` is the untouched analysis (for peak strength), `strokes` the
+  // current, possibly edited one (for timing).
+  const FLAG_CONFIG = Object.freeze({
+    gapIntervalRatio: 1.6,
+    shortIntervalRatio: 0.6,
+    weakProminenceRatio: 1.25,
+  });
+
+  function strokeFlags(base, strokes, config = FLAG_CONFIG) {
+    const flags = [];
+    const times = strokes.strokeTimesMS;
+    const intervalS = strokes.strokeIntervalS;
+    const flaggedStrokes = new Set();
+    // In cycle regime the second stroke of each cycle is placed by estimate
+    // (and the last one clamped to the end of the swim), so its spacing says
+    // nothing about a double count.
+    const estimated = new Set(base.events.flatMap((e) => e.strokeTimesMS.filter((t) => t !== e.tMS)));
+
+    if (intervalS) {
+      for (let i = 1; i < times.length; i++) {
+        const [a, b] = [times[i - 1], times[i]];
+        const ratio = (b - a) / 1000 / intervalS;
+        if (ratio >= config.gapIntervalRatio) {
+          const missing = Math.max(1, Math.round(ratio) - 1);
+          const suggestedMS = Array.from({ length: missing }, (_, k) => Math.round(a + ((k + 1) * (b - a)) / (missing + 1)));
+          flags.push({ id: `gap:${a}:${b}`, kind: "gap", tMS: (a + b) / 2, startMS: a, endMS: b, missing, suggestedMS });
+        } else if (ratio <= config.shortIntervalRatio && !estimated.has(b)) {
+          flags.push({ id: `short:${b}`, kind: "short", tMS: b, removeMS: [b] });
+          flaggedStrokes.add(b);
+        }
+      }
+    }
+
+    const current = new Set(times);
+    const filled = {};
+    for (const event of base.events) {
+      if (!current.has(event.tMS) || flaggedStrokes.has(event.tMS)) continue;
+      let strength = 0;
+      for (const peak of event.peaks) {
+        const t = base.trace.wrists[peak.wrist];
+        if (!(t.prominence > 0)) continue;
+        if (!filled[peak.wrist]) {
+          const fillValue = mean(t.smoothed.filter(Number.isFinite));
+          filled[peak.wrist] = t.smoothed.map((v) => (Number.isFinite(v) ? v : fillValue));
+        }
+        strength = Math.max(strength, prominence(filled[peak.wrist], peak.frameIndex) / t.prominence);
+      }
+      if (strength > 0 && strength < config.weakProminenceRatio) {
+        flags.push({
+          id: `weak:${event.tMS}`,
+          kind: "weak",
+          tMS: event.tMS,
+          removeMS: event.strokeTimesMS.filter((t) => current.has(t)),
+          strength,
+        });
+      }
+    }
+    return flags.sort((x, y) => x.tMS - y.tMS);
+  }
+
   return Object.freeze({
     ANALYSIS_CONFIG,
     TRACKING_GATE,
@@ -899,6 +1166,11 @@ const SwimLabAnalysis = (() => {
     findPeaks,
     dominantPeriodFrames,
     analyzeStrokes,
+    liveStrokeMetrics,
+    strokeRateSeries,
+    editStrokes,
+    strokeFlags,
+    FLAG_CONFIG,
   });
 })();
 </script>
@@ -1061,7 +1333,7 @@ const SwimLabTracking = (() => {
 
 <script type="module">
 const { PoseLandmarker, FilesetResolver } = await import(SwimLabTracking.TASKS_VISION_URL);
-const { TRACKING_GATE, analyzeStrokes } = SwimLabAnalysis;
+const { TRACKING_GATE, analyzeStrokes, liveStrokeMetrics, strokeRateSeries, editStrokes, strokeFlags } = SwimLabAnalysis;
 const { SAMPLE_FPS, WASM_BASE, createLandmarker: newLandmarker, extractFrames } = SwimLabTracking;
 
 const CONNECTIONS = [
@@ -1096,11 +1368,14 @@ const overlay = el("overlay");
 const overlayMode = el("overlayMode");
 const playBtn = el("playBtn");
 const hudClock = el("hudClock");
-const hudStrokes = el("hudStrokes");
 const reportSection = el("reportSection");
 const emptySection = el("emptySection");
 const exportBtn = el("exportBtn");
 const signalChart = el("signalChart");
+const rateSection = el("rateSection");
+const rateChart = el("rateChart");
+const removeStrokeBtn = el("removeStrokeBtn");
+const timeline = el("timeline");
 
 // Chart and overlay colors come from the stylesheet, so they match the legend.
 const css = getComputedStyle(document.documentElement);
@@ -1109,6 +1384,9 @@ const WRIST_COLORS = {
   r_wrist: css.getPropertyValue("--right").trim(),
 };
 const MUTED_COLOR = css.getPropertyValue("--muted").trim();
+const SECONDARY_COLOR = css.getPropertyValue("--secondary").trim();
+const ACCENT_COLOR = css.getPropertyValue("--accent").trim();
+const WARN_COLOR = css.getPropertyValue("--warn").trim();
 const TEXT_COLOR = css.getPropertyValue("--text").trim();
 const MONO_FONT = css.getPropertyValue("--mono").trim();
 
@@ -1118,7 +1396,9 @@ let frames = []; // [{ tMS, landmarks: { name: {x,y,visibility} } | null }]
 let playbackRAF = null;      // draw-loop handle, cancelled when playback restarts
 let playbackResize = null;   // resize listener, removed when playback restarts
 let cancelRequested = false;
-let lastResult = null; // { videoName, fps, width, height, frames, strokes }
+// base is the analysis as computed; strokes is base with the swimmer's
+// corrections applied, and rate and flags are derived from strokes.
+let lastResult = null; // { videoName, fps, width, height, frames, base, strokes, rate, flags }
 
 function showError(message) {
   errorText.textContent = message;
@@ -1149,11 +1429,12 @@ function resetForNewVideo(label) {
   frames = [];
   lastResult = null;
   reportSection.hidden = true;
+  rateSection.hidden = true;
   playbackSection.hidden = true;
   emptySection.hidden = false;
   fileName.textContent = label;
   // Stays disabled until metadata actually loads (see waitForMetadata below) —
-  // video.duration is unreliable before then, which previously let Run Tracking
+  // video.duration is unreliable before then, which previously let Analyze
   // silently no-op (NaN duration -> a 0-iteration loop -> no frames, no error).
   runBtn.disabled = true;
 }
@@ -1213,6 +1494,7 @@ async function runTrackingInner() {
   fileInput.disabled = true;
   progressSection.hidden = false;
   reportSection.hidden = true;
+  rateSection.hidden = true;
   playbackSection.hidden = true;
   emptySection.hidden = true;
 
@@ -1271,13 +1553,184 @@ async function runTrackingInner() {
     width: video.videoWidth,
     height: video.videoHeight,
     frames,
-    strokes: analyzeStrokes(frames, SAMPLE_FPS),
+    base: analyzeStrokes(frames, SAMPLE_FPS),
   };
-
-  showStrokes(lastResult.strokes);
+  editMode = false;
+  resetEdits();
+  applyEdits();
   showReport(lastResult);
   setupPlayback(lastResult);
 }
+
+// ------------------------------------------------------------------ review
+// Doubtful spots are put to the swimmer one at a time, and any stroke can be
+// added or removed at the playhead. Corrections are kept as times added and
+// removed against the base analysis, so every figure is re-derived from them.
+// A fresh result opens in viewing mode, where nothing can change the count;
+// the review questions and the add/remove buttons only exist in edit mode.
+const edits = { added: [], removed: [], dismissed: new Set() };
+let editMode = false;
+let reviewing = false;
+let reviewIndex = 0;
+let replayStopS = null; // a Replay in progress pauses the video here
+
+const REVIEW_COPY = {
+  gap: {
+    question: (f) => `Long gap between strokes. ${f.missing === 1 ? "Is a stroke" : `Are ${f.missing} strokes`} missing here?`,
+    yes: (f) => (f.missing === 1 ? "Add a stroke" : `Add ${f.missing} strokes`),
+    no: () => "None missing",
+  },
+  weak: {
+    question: () => "This stroke was faint in the tracking. Is it a real stroke?",
+    yes: () => "Keep it",
+    no: () => "Remove it",
+  },
+  short: {
+    question: () => "Two strokes very close together. Are there really two?",
+    yes: () => "Keep both",
+    no: () => "Remove one",
+  },
+};
+
+function resetEdits() {
+  edits.added = [];
+  edits.removed = [];
+  edits.dismissed.clear();
+  reviewing = false;
+  reviewIndex = 0;
+  replayStopS = null;
+}
+
+function hasEdits() {
+  return edits.added.length > 0 || edits.removed.length > 0 || edits.dismissed.size > 0;
+}
+
+// Re-derives everything shown from the base analysis plus the corrections.
+function applyEdits({ seek = false } = {}) {
+  const r = lastResult;
+  r.strokes = editStrokes(r.base, edits.added, edits.removed);
+  r.rate = strokeRateSeries(r.strokes);
+  r.flags = strokeFlags(r.base, r.strokes).filter((f) => !edits.dismissed.has(f.id));
+  showStrokes(r.strokes);
+  showRate(r);
+  if (playbackResize) playbackResize(); // the rate chart may have just appeared
+  showReview(seek);
+}
+
+function showReview(seek = false) {
+  const { flags } = lastResult;
+  if (flags.length === 0 || !editMode) reviewing = false;
+  reviewIndex = Math.min(reviewIndex, Math.max(0, flags.length - 1));
+  const flag = reviewing ? flags[reviewIndex] : null;
+
+  const status = el("reviewStatus");
+  status.classList.toggle("warn", flags.length > 0);
+  if (flag) status.textContent = `Check ${reviewIndex + 1} of ${flags.length} at ${fmtClock(flag.tMS / 1000)}`;
+  else if (flags.length) status.textContent = `${flags.length} ${flags.length === 1 ? "spot" : "spots"} to check`;
+  else status.textContent = hasEdits() ? "No spots left to check" : "No doubtful strokes found";
+
+  el("reviewQuestion").textContent = flag
+    ? REVIEW_COPY[flag.kind].question(flag)
+    : flags.length
+      ? `The count may be off where strokes were faint or oddly spaced.${editMode ? "" : " Use the pencil to check."}`
+      : "";
+  el("editActions").hidden = !editMode;
+  const toggle = el("editToggle");
+  // A pencil while viewing; in edit mode the same button reads "Done".
+  toggle.classList.toggle("step", !editMode);
+  toggle.querySelector("svg").style.display = editMode ? "none" : "";
+  el("editToggleLabel").hidden = !editMode;
+  toggle.setAttribute("aria-label", editMode ? "Done editing" : "Edit strokes");
+  toggle.title = editMode ? "" : "Edit strokes";
+  toggle.setAttribute("aria-pressed", String(editMode));
+  el("reviewStart").hidden = !editMode || flag !== null || flags.length === 0;
+  for (const id of ["reviewYes", "reviewNo", "reviewReplay"]) el(id).hidden = flag === null;
+  el("reviewSkip").hidden = flag === null || flags.length < 2;
+  if (flag) {
+    el("reviewYes").textContent = REVIEW_COPY[flag.kind].yes(flag);
+    el("reviewNo").textContent = REVIEW_COPY[flag.kind].no(flag);
+  }
+  el("resetEditsBtn").hidden = !hasEdits();
+
+  if (flag && seek) {
+    replayStopS = null;
+    video.pause();
+    video.currentTime = flag.tMS / 1000;
+  }
+}
+
+function removeStrokes(timesMS) {
+  for (const t of timesMS) {
+    const i = edits.added.indexOf(t);
+    if (i >= 0) edits.added.splice(i, 1);
+    else edits.removed.push(t);
+  }
+}
+
+// The counted stroke nearest the playhead, if one is close enough to mean it.
+function strokeNearPlayhead() {
+  if (!lastResult) return null;
+  const { strokeTimesMS, strokeIntervalS } = lastResult.strokes;
+  const nowMS = video.currentTime * 1000;
+  const reachMS = Math.max(300, 500 * (strokeIntervalS ?? 0));
+  let best = null;
+  for (const t of strokeTimesMS) {
+    if (Math.abs(t - nowMS) <= reachMS && (best === null || Math.abs(t - nowMS) < Math.abs(best - nowMS))) best = t;
+  }
+  return best;
+}
+
+function answerFlag(yes) {
+  const flag = reviewing ? lastResult?.flags[reviewIndex] : null;
+  if (!flag) return;
+  if (flag.kind === "gap" && yes) edits.added.push(...flag.suggestedMS);
+  else if (flag.kind !== "gap" && !yes) removeStrokes(flag.removeMS);
+  else edits.dismissed.add(flag.id);
+  applyEdits({ seek: true });
+}
+
+el("editToggle").addEventListener("click", () => {
+  if (!lastResult) return;
+  editMode = !editMode;
+  replayStopS = null;
+  showReview();
+});
+el("reviewStart").addEventListener("click", () => {
+  reviewing = true;
+  reviewIndex = 0;
+  showReview(true);
+});
+el("reviewYes").addEventListener("click", () => answerFlag(true));
+el("reviewNo").addEventListener("click", () => answerFlag(false));
+el("reviewSkip").addEventListener("click", () => {
+  reviewIndex = (reviewIndex + 1) % lastResult.flags.length;
+  showReview(true);
+});
+el("reviewReplay").addEventListener("click", () => {
+  const flag = lastResult?.flags[reviewIndex];
+  if (!flag) return;
+  const [fromS, toS] = flag.kind === "gap" ? [flag.startMS / 1000, flag.endMS / 1000] : [flag.tMS / 1000, flag.tMS / 1000];
+  video.currentTime = Math.max(0, fromS - 1);
+  replayStopS = Math.min(video.duration, toS + 1);
+  video.play();
+});
+el("addStrokeBtn").addEventListener("click", () => {
+  if (!lastResult || !editMode) return;
+  const t = Math.round(video.currentTime * 1000);
+  if (lastResult.strokes.strokeTimesMS.includes(t)) return;
+  edits.added.push(t);
+  applyEdits();
+});
+el("removeStrokeBtn").addEventListener("click", () => {
+  const t = strokeNearPlayhead();
+  if (t === null || !editMode) return;
+  removeStrokes([t]);
+  applyEdits();
+});
+el("resetEditsBtn").addEventListener("click", () => {
+  resetEdits();
+  applyEdits();
+});
 
 // m:ss.s, the way a race clock reads.
 function fmtClock(seconds, round = Math.floor) {
@@ -1285,21 +1738,34 @@ function fmtClock(seconds, round = Math.floor) {
   return `${Math.floor(tenths / 600)}:${((tenths % 600) / 10).toFixed(1).padStart(4, "0")}`;
 }
 
-// A metric's number, or a dash (and no unit) when there isn't one.
+// A metric's number, or a dash (and no unit) when there isn't one. Called
+// every animation frame, so it only touches the page when the text changes.
 function setMetric(id, text) {
   const node = el(id);
-  node.textContent = text ?? "—";
+  const shown = text ?? "—";
+  if (node.textContent === shown) return;
+  node.textContent = shown;
   node.parentElement.classList.toggle("missing", text == null);
 }
 
-function showStrokes(s) {
-  setMetric("sRate", s.rateSpm ? s.rateSpm.toFixed(0) : null);
-  setMetric("sInterval", s.strokeIntervalS ? s.strokeIntervalS.toFixed(2) : null);
-  el("sSwimTime").textContent = fmtClock((s.activeWindow.endMS - s.activeWindow.startMS) / 1000, Math.round);
+// The stats beside the video follow playback: the count and swim time run
+// with the clock, rate and time per stroke come from the latest few strokes,
+// and all of them settle on the whole-swim figures once the swim is over.
+function showLiveMetrics(strokes, timeS) {
+  const m = liveStrokeMetrics(strokes, timeS * 1000);
+  setMetric("hudStrokes", String(m.strokeCount));
+  setMetric("sRate", m.rateSpm ? m.rateSpm.toFixed(0) : null);
+  setMetric("sInterval", m.strokeIntervalS ? m.strokeIntervalS.toFixed(2) : null);
+  setMetric("sSwimTime", fmtClock(m.swimTimeS, m.final ? Math.round : Math.floor));
+}
 
+function showStrokes(s) {
+  el("hudTotal").textContent = s.strokeCount;
   // Counting convention: every hand entry is one stroke, both arms.
   const notes = ["Each hand entry counts as one stroke."];
-  if (s.cycleRegime) {
+  if (s.edited) {
+    notes.push("The count includes your corrections.");
+  } else if (s.cycleRegime) {
     notes.push("Only one arm was tracked cleanly, so each full arm cycle counts as 2 strokes.");
   }
 
@@ -1318,15 +1784,6 @@ function showStrokes(s) {
   const note = el("sNote");
   note.textContent = notes.join(" ");
   note.classList.toggle("warn", warn);
-}
-
-// Stroke count at a playback time, from the per-stroke timestamps (so in
-// cycle regime the live count advances by one near each stroke instead of
-// jumping by two at a single detected peak).
-function strokesBefore(strokes, timeMS) {
-  let n = 0;
-  for (const t of strokes.strokeTimesMS) if (t <= timeMS) n += 1;
-  return n;
 }
 
 // Wrist depth below the shoulders (torso lengths) for both wrists, with the
@@ -1359,14 +1816,28 @@ function drawSignalChart(ctx, w, h, result, currentS) {
   ctx.fillRect(x(0), 0, x(startMS) - x(0), h);
   ctx.fillRect(x(endMS), 0, x(durationMS) - x(endMS), h);
 
-  ctx.strokeStyle = "rgba(255,255,255,0.16)";
-  ctx.fillStyle = MUTED_COLOR;
+  // Spots waiting for a check: a band over a suspicious gap, and an amber
+  // tick on a doubtful stroke.
+  const doubtful = new Set();
+  for (const f of result.flags) {
+    if (f.kind === "gap") {
+      ctx.fillStyle = "rgba(240, 179, 74, 0.16)";
+      ctx.fillRect(x(f.startMS), pad.t, x(f.endMS) - x(f.startMS), h - pad.t);
+    } else {
+      for (const t of f.removeMS) doubtful.add(t);
+    }
+  }
+
   ctx.lineWidth = 1;
   ctx.font = `12px ${MONO_FONT}`;
   ctx.textAlign = "center";
   let counted = 0;
   for (const e of strokes.events) {
     counted += e.contribution;
+    const flagged = e.strokeTimesMS.some((t) => doubtful.has(t));
+    ctx.strokeStyle = flagged ? WARN_COLOR : "rgba(255,255,255,0.16)";
+    ctx.fillStyle = flagged ? WARN_COLOR : MUTED_COLOR;
+    ctx.lineWidth = flagged ? 2 : 1;
     ctx.beginPath();
     ctx.moveTo(x(e.tMS), pad.t);
     ctx.lineTo(x(e.tMS), h);
@@ -1407,6 +1878,190 @@ function drawSignalChart(ctx, w, h, result, currentS) {
 
   return (px) => ((px - pad.l) / (w - pad.l - pad.r)) * (durationMS / 1000);
 }
+
+// The stroke-rate panel: hidden when there are too few strokes to draw a line.
+function showRate(result) {
+  const r = result.rate;
+  rateSection.hidden = r.points.length < 2;
+  if (rateSection.hidden) return;
+
+  const s = result.strokes;
+  setMetric("rAvg", s.rateSpm ? s.rateSpm.toFixed(0) : null);
+  setMetric("rRange", `${r.minRateSpm.toFixed(0)}–${r.maxRateSpm.toFixed(0)}`);
+  setMetric("rVariation", r.variationPct === null ? null : r.variationPct.toFixed(0));
+  // A minus sign, not a hyphen, and an explicit plus: the sign is the point.
+  const signed = (v) => `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(0)}`;
+  setMetric("rFade", r.fadePct === null ? null : signed(r.fadePct));
+  el("rFadeSub").textContent =
+    r.fadePct === null
+      ? "too few strokes tracked to compare"
+      : `${r.startRateSpm.toFixed(0)} to ${r.endRateSpm.toFixed(0)} /min, first third to last`;
+
+  const notes = [];
+  if (s.cycleRegime && !s.edited) notes.push("Only one arm was tracked cleanly, so each point is a full arm cycle.");
+  if (!s.tracking.ok) notes.push("Tracking was patchy, so strokes missed in the gaps leave breaks in the line.");
+  const note = el("rNote");
+  note.textContent = notes.join(" ");
+  note.hidden = notes.length === 0;
+}
+
+// Stroke rate against the same time axis as the wrist chart: a dot per
+// stroke, the 3-stroke rate as the line (what the live readout shows), and
+// the whole-swim average dashed. Returns a time->x mapping so clicks can seek.
+function drawRateChart(ctx, w, h, result, currentS) {
+  const { frames, strokes, rate } = result;
+  const durationMS = Math.max(frames.at(-1).tMS, 1);
+  const pad = { l: 6, r: 6, t: 12, b: 12 };
+  const x = (ms) => pad.l + (ms / durationMS) * (w - pad.l - pad.r);
+
+  const rates = rate.points.flatMap((p) => [p.rateSpm, p.smoothedRateSpm]);
+  const span = Math.max(...rates) - Math.min(...rates);
+  const step = span > 60 ? 20 : span > 25 ? 10 : 5;
+  const lo = Math.floor((Math.min(...rates) - 1) / step) * step;
+  const hi = Math.ceil((Math.max(...rates) + 1) / step) * step;
+  const y = (v) => pad.t + (1 - (v - lo) / (hi - lo)) * (h - pad.t - pad.b);
+
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = "rgba(255,255,255,0.06)";
+  const { startMS, endMS } = strokes.activeWindow;
+  ctx.fillRect(x(0), 0, x(startMS) - x(0), h);
+  ctx.fillRect(x(endMS), 0, x(durationMS) - x(endMS), h);
+
+  ctx.font = `12px ${MONO_FONT}`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 1;
+  for (let v = lo; v <= hi; v += step) {
+    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    ctx.beginPath();
+    ctx.moveTo(pad.l, y(v));
+    ctx.lineTo(w - pad.r, y(v));
+    ctx.stroke();
+    ctx.fillStyle = MUTED_COLOR;
+    ctx.fillText(String(v), pad.l + 4, y(v) < 16 ? y(v) + 8 : y(v) - 8);
+  }
+
+  if (strokes.rateSpm) {
+    ctx.strokeStyle = SECONDARY_COLOR;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(x(startMS), y(strokes.rateSpm));
+    ctx.lineTo(x(endMS), y(strokes.rateSpm));
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  ctx.fillStyle = MUTED_COLOR;
+  for (const p of rate.points) {
+    ctx.beginPath();
+    ctx.arc(x(p.tMS), y(p.rateSpm), 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.strokeStyle = ACCENT_COLOR;
+  ctx.lineWidth = 2;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  for (const p of rate.points) {
+    if (p.afterGap) ctx.moveTo(x(p.tMS), y(p.smoothedRateSpm));
+    else ctx.lineTo(x(p.tMS), y(p.smoothedRateSpm));
+  }
+  ctx.stroke();
+
+  ctx.strokeStyle = TEXT_COLOR;
+  ctx.beginPath();
+  ctx.moveTo(x(currentS * 1000), 0);
+  ctx.lineTo(x(currentS * 1000), h);
+  ctx.stroke();
+  ctx.textBaseline = "alphabetic";
+
+  return (px) => ((px - pad.l) / (w - pad.l - pad.r)) * (durationMS / 1000);
+}
+
+// The time bar under the video: counted strokes as ticks, spots waiting for
+// a check in amber, the part outside the swim dimmed, and the playhead.
+const TIMELINE_PAD = 8;
+
+function drawTimeline(ctx, w, h, result, currentS) {
+  const durationMS = Math.max(video.duration * 1000 || 0, 1);
+  const x = (ms) => TIMELINE_PAD + (ms / durationMS) * (w - 2 * TIMELINE_PAD);
+  const { strokes, flags } = result;
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = "rgba(255,255,255,0.06)";
+  const { startMS, endMS } = strokes.activeWindow;
+  ctx.fillRect(0, 0, x(startMS), h);
+  ctx.fillRect(x(endMS), 0, w - x(endMS), h);
+
+  const doubtful = new Set();
+  for (const f of flags) {
+    if (f.kind === "gap") {
+      ctx.fillStyle = "rgba(240, 179, 74, 0.22)";
+      ctx.fillRect(x(f.startMS), 0, x(f.endMS) - x(f.startMS), h);
+    } else {
+      for (const t of f.removeMS) doubtful.add(t);
+    }
+  }
+
+  ctx.lineCap = "round";
+  for (const t of strokes.strokeTimesMS) {
+    const flagged = doubtful.has(t);
+    ctx.strokeStyle = flagged ? WARN_COLOR : SECONDARY_COLOR;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x(t), h * 0.3);
+    ctx.lineTo(x(t), h * 0.7);
+    ctx.stroke();
+  }
+
+  const px = x(currentS * 1000);
+  ctx.strokeStyle = ACCENT_COLOR;
+  ctx.fillStyle = ACCENT_COLOR;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(px, 4);
+  ctx.lineTo(px, h - 4);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(px, 6, 5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function seekBy(seconds) {
+  replayStopS = null;
+  video.pause();
+  video.currentTime = Math.min(Math.max(video.currentTime + seconds, 0), video.duration || 0);
+}
+
+function scrubTo(event) {
+  const rect = timeline.getBoundingClientRect();
+  const share = (event.clientX - rect.left - TIMELINE_PAD) / (rect.width - 2 * TIMELINE_PAD);
+  video.currentTime = Math.min(Math.max(share, 0), 1) * (video.duration || 0);
+}
+
+timeline.addEventListener("pointerdown", (event) => {
+  timeline.setPointerCapture(event.pointerId);
+  replayStopS = null;
+  video.pause();
+  scrubTo(event);
+});
+timeline.addEventListener("pointermove", (event) => {
+  if (timeline.hasPointerCapture(event.pointerId)) scrubTo(event);
+});
+// Arrow keys step a frame (the tracking's sample rate); Shift steps half a second.
+timeline.addEventListener("keydown", (event) => {
+  const step = event.shiftKey ? 0.5 : 1 / SAMPLE_FPS;
+  if (event.key === "ArrowLeft") seekBy(-step);
+  else if (event.key === "ArrowRight") seekBy(step);
+  else if (event.key === "Home") seekBy(-Infinity);
+  else if (event.key === "End") seekBy(Infinity);
+  else return;
+  event.preventDefault();
+});
+el("stepBack").addEventListener("click", () => seekBy(-1 / SAMPLE_FPS));
+el("stepFwd").addEventListener("click", () => seekBy(1 / SAMPLE_FPS));
 
 // Tracking quality by the Phase 0 gate's definitions (see TRACKING_GATE): the
 // same measures behind the swim card's patchy-tracking note, so the two can't
@@ -1467,7 +2122,6 @@ function setupPlayback(result) {
   playbackSection.hidden = false;
   document.documentElement.style.setProperty("--aspect", result.width / result.height);
   playbackSection.classList.toggle("portrait", result.height > result.width);
-  el("hudTotal").textContent = result.strokes.strokeCount;
   video.currentTime = 0;
 
   // a previous run may still own a draw loop and resize listener on this canvas
@@ -1476,6 +2130,8 @@ function setupPlayback(result) {
 
   const ctx = overlay.getContext("2d");
   const chartCtx = signalChart.getContext("2d");
+  const rateCtx = rateChart.getContext("2d");
+  const timelineCtx = timeline.getContext("2d");
   playbackResize = function resizeCanvas() {
     const dpr = window.devicePixelRatio || 1;
     overlay.width = video.clientWidth * dpr;
@@ -1484,19 +2140,32 @@ function setupPlayback(result) {
     signalChart.width = signalChart.clientWidth * dpr;
     signalChart.height = signalChart.clientHeight * dpr;
     chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    rateChart.width = rateChart.clientWidth * dpr;
+    rateChart.height = rateChart.clientHeight * dpr;
+    rateCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    timeline.width = timeline.clientWidth * dpr;
+    timeline.height = timeline.clientHeight * dpr;
+    timelineCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   };
   playbackResize();
   window.addEventListener("resize", playbackResize);
 
   let chartXToTime = null;
-  signalChart.onclick = (event) => {
-    if (!chartXToTime) return;
-    const rect = signalChart.getBoundingClientRect();
-    video.currentTime = Math.min(Math.max(chartXToTime(event.clientX - rect.left), 0), video.duration);
+  let rateXToTime = null;
+  const seekFrom = (canvas, toTime) => (event) => {
+    const xToTime = toTime();
+    if (!xToTime) return;
+    const rect = canvas.getBoundingClientRect();
+    video.currentTime = Math.min(Math.max(xToTime(event.clientX - rect.left), 0), video.duration);
   };
+  signalChart.onclick = seekFrom(signalChart, () => chartXToTime);
+  rateChart.onclick = seekFrom(rateChart, () => rateXToTime);
 
   function draw() {
     chartXToTime = drawSignalChart(chartCtx, signalChart.clientWidth, signalChart.clientHeight, result, video.currentTime);
+    rateXToTime = rateSection.hidden
+      ? null
+      : drawRateChart(rateCtx, rateChart.clientWidth, rateChart.clientHeight, result, video.currentTime);
     const w = video.clientWidth;
     const h = video.clientHeight;
     ctx.clearRect(0, 0, w, h);
@@ -1537,7 +2206,26 @@ function setupPlayback(result) {
       }
     }
     hudClock.textContent = fmtClock(video.currentTime);
-    hudStrokes.textContent = strokesBefore(result.strokes, video.currentTime * 1000);
+    showLiveMetrics(result.strokes, video.currentTime);
+    // The canvases can change size without a window resize (a mode switch, a
+    // scrollbar appearing, browser zoom), which would leave them stretched.
+    const dpr = window.devicePixelRatio || 1;
+    if (timeline.width !== Math.trunc(timeline.clientWidth * dpr) || signalChart.width !== Math.trunc(signalChart.clientWidth * dpr)) {
+      playbackResize();
+    }
+    drawTimeline(timelineCtx, timeline.clientWidth, timeline.clientHeight, result, video.currentTime);
+    const clock = fmtClock(video.currentTime);
+    if (timeline.getAttribute("aria-valuetext") !== clock) {
+      timeline.setAttribute("aria-valuetext", clock);
+      timeline.setAttribute("aria-valuenow", video.currentTime.toFixed(1));
+      timeline.setAttribute("aria-valuemax", (video.duration || 0).toFixed(1));
+    }
+    if (replayStopS !== null && video.currentTime >= replayStopS) {
+      replayStopS = null;
+      video.pause();
+    }
+    const nothingNear = strokeNearPlayhead() === null;
+    if (removeStrokeBtn.disabled !== nothingNear) removeStrokeBtn.disabled = nothingNear;
     playbackRAF = requestAnimationFrame(draw);
   }
   playbackRAF = requestAnimationFrame(draw);
@@ -1548,7 +2236,10 @@ cancelBtn.addEventListener("click", () => {
   cancelRequested = true;
 });
 
-const togglePlay = () => (video.paused ? video.play() : video.pause());
+const togglePlay = () => {
+  replayStopS = null;
+  return video.paused ? video.play() : video.pause();
+};
 playBtn.addEventListener("click", togglePlay);
 video.addEventListener("click", togglePlay);
 for (const type of ["play", "pause"]) {
