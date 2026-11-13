@@ -7,7 +7,7 @@ checking tracking quality, and exporting the landmarks as JSON.
 ## Run locally
 
 Open `index.html` in a browser (double-clicking it works), choose a video, and
-select **Run tracking**. The page is self-contained, so it needs no server, but
+select **Analyze**. The page is self-contained, so it needs no server, but
 serving the folder works too:
 
 ```bash
