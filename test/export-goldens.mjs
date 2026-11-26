@@ -1,6 +1,6 @@
 // Writes golden files for the Swift port (swimlab-ios) to replay.
 //
-//   node test/export-goldens.mjs <output-dir>
+//   node test/export-goldens.mjs <output-dir> [extra-landmarks.json ...]
 //
 // The counter in index.html is the oracle for the review layer, which exists
 // only in JavaScript. For the three Phase 0 fixtures and the ten clips in
@@ -10,11 +10,16 @@
 // Swift tests read the same landmark files, run the Swift engine and compare:
 // counts, regime, flags and ids exactly, numbers within 1e-6.
 //
+// Extra landmark files (for example ones the iOS app exported) get golden
+// files too, named "extra_<file name>", so the Swift tests can cover cases
+// none of the clips here reach.
+//
 // Nothing is written inside this repository. Re-run after any change to the
 // analysis and copy the output over swimlab-ios's
 // Packages/AnalysisEngine/Tests/AnalysisEngineTests/Fixtures/web/.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import analysis from "./load-analysis.mjs";
 
 const { analyzeStrokes, liveStrokeMetrics, strokeRateSeries, editStrokes, strokeFlags, TRACKING_GATE, FLAG_CONFIG, ANALYSIS_CONFIG } = analysis;
@@ -34,6 +39,10 @@ const sources = [
     landmarks: `fixtures/${file}`,
   })),
   ...Object.keys(clips).map((clip) => ({ name: clip, landmarks: `clips/${clip}.json` })),
+  ...process.argv.slice(3).map((file) => ({
+    name: `extra_${basename(file).replace(/\.json$/, "")}`,
+    landmarks: pathToFileURL(resolve(file)).href,
+  })),
 ];
 
 // JSON has no NaN or Infinity; both become null, as in the Phase 0 oracle.
@@ -99,7 +108,7 @@ function scriptedEdits(base) {
 }
 
 for (const { name, landmarks } of sources) {
-  const d = JSON.parse(readFileSync(here(landmarks)));
+  const d = JSON.parse(readFileSync(landmarks.startsWith("file:") ? new URL(landmarks) : here(landmarks)));
   const frames = d.frames.map((f) => ({ tMS: f.t_ms, landmarks: f.landmarks }));
   const base = analyzeStrokes(frames, d.fps);
   const lastMS = frames.at(-1).tMS;
@@ -117,7 +126,7 @@ for (const { name, landmarks } of sources) {
   }
   const golden = {
     name,
-    landmarks,
+    landmarks: landmarks.startsWith("file:") ? basename(new URL(landmarks).pathname) : landmarks,
     source: "swimlab-web test/export-goldens.mjs",
     constants: { analysis: ANALYSIS_CONFIG, trackingGate: TRACKING_GATE, flags: FLAG_CONFIG },
     fps: d.fps,

@@ -230,3 +230,36 @@ test("edits and flags: a missed stroke is flagged, and adding it clears the flag
   assert.equal(hole[0].missing, 2);
   assert.deepEqual(hole[0].suggestedMS, [3000, 4000]);
 });
+
+test("one-sided tracking doubles events between 1.4 and 1.8 s apart", () => {
+  // One arm, wrist peaks every 1.6 s. Only the near (left) wrist is tracked
+  // in most frames; the far one is seen in the first 40% of the clip.
+  const fps = 25;
+  const n = 15 * fps;
+  const point = (x, y) => ({ x, y, visibility: 0.99 });
+  const hidden = { x: 0.5, y: 0.5, visibility: 0.1 };
+  const frames = Array.from({ length: n }, (_, i) => {
+    const t = i / fps;
+    const depth = Math.sin((2 * Math.PI * t) / 1.6);
+    return {
+      tMS: Math.round(t * 1000),
+      landmarks: {
+        l_shoulder: point(0.4, 0.4),
+        r_shoulder: point(0.41, 0.4),
+        l_hip: point(0.6, 0.42),
+        r_hip: point(0.61, 0.42),
+        l_wrist: point(0.3, 0.45 + 0.08 * depth),
+        r_wrist: i < 0.4 * n ? point(0.3, 0.45 + 0.08 * depth) : hidden,
+      },
+    };
+  });
+  const r = analyzeStrokes(frames, fps);
+  assert.ok(r.trace.observedIntervalS > 1.4 && r.trace.observedIntervalS < 1.8, `interval ${r.trace.observedIntervalS}`);
+  assert.ok(r.tracking.coverage.l_wrist.pctOfPose >= 90 && r.tracking.coverage.r_wrist.pctOfPose <= 50);
+  assert.equal(r.cycleRegime, true);
+  assert.equal(r.strokeCount, 2 * r.events.length);
+
+  // The same rhythm with both arms tracked counts each event once.
+  const both = frames.map((f) => ({ ...f, landmarks: { ...f.landmarks, r_wrist: f.landmarks.l_wrist } }));
+  assert.equal(analyzeStrokes(both, fps).cycleRegime, false);
+});

@@ -504,8 +504,9 @@
 //   5. find peaks on the full smoothed signal, then keep those in the window
 //   6. merge both wrists' peaks within 0.35 × period (MediaPipe swaps L/R
 //      labels as the body rolls, so both signals can fire on one stroke)
-//   7. if events are > 1.8 s apart and the rhythm is clearly periodic, they
-//      are whole arm cycles from one cleanly tracked arm: each counts as 2.
+//   7. if the rhythm is clearly periodic and events are > 1.8 s apart, or
+//      > 1.4 s apart with only one arm tracked well, they are whole arm
+//      cycles from one cleanly tracked arm: each counts as 2.
 const SwimLabAnalysis = (() => {
   "use strict";
 
@@ -520,6 +521,13 @@ const SwimLabAnalysis = (() => {
     periodicityMinAc: 0.25,
     cycleMaxStrokeS: 1.8,
     activeWindowS: 1.5,
+    // One-sided tracking: the near arm tracked in at least this share of pose
+    // frames and the far arm in no more than that one. Events from such a
+    // clip are whole arm cycles even when they come a little faster than
+    // cycleMaxStrokeS, as long as they are at least oneSidedMinCycleS apart.
+    oneSidedMinBestPct: 90,
+    oneSidedMaxOtherPct: 50,
+    oneSidedMinCycleS: 1.4,
   });
 
   // The Phase 0 gate's tracking criteria (signed off 2026-07-07), measured over
@@ -876,24 +884,6 @@ const SwimLabAnalysis = (() => {
       else groups.push([peak]);
     }
 
-    const eventIntervalsS = groups.slice(1).map((g, i) => (g[0].tMS - groups[i][0].tMS) / 1000);
-    let acceptedIntervalsS = [];
-    let observedIntervalS = null;
-    let cycleRegime = false;
-    if (groups.length >= 3) {
-      // Intervals > 2× median span an excluded gap or a missed stroke.
-      const med = median(eventIntervalsS);
-      acceptedIntervalsS = eventIntervalsS.filter((v) => v < 2 * med);
-      if (acceptedIntervalsS.length) {
-        observedIntervalS = median(acceptedIntervalsS);
-        // Only infer whole arm cycles from a trustworthy rhythm — on junk
-        // footage, sparse noise events can also land ~2 s apart.
-        cycleRegime = observedIntervalS > config.cycleMaxStrokeS && acStrength >= config.periodicityMinAc;
-      }
-    }
-
-    const contribution = cycleRegime ? 2 : 1;
-    const strokeIntervalS = observedIntervalS === null ? null : cycleRegime ? observedIntervalS / 2 : observedIntervalS;
     const poseFramesInActiveWindow = frames.slice(a0, a1).filter((f) => f.landmarks !== null).length;
 
     // Tracking coverage as the Phase 0 validator reports it: a wrist counts as
@@ -912,6 +902,33 @@ const SwimLabAnalysis = (() => {
         longestGapS: gap / fps,
       };
     }
+
+    const eventIntervalsS = groups.slice(1).map((g, i) => (g[0].tMS - groups[i][0].tMS) / 1000);
+    let acceptedIntervalsS = [];
+    let observedIntervalS = null;
+    let cycleRegime = false;
+    if (groups.length >= 3) {
+      // Intervals > 2× median span an excluded gap or a missed stroke.
+      const med = median(eventIntervalsS);
+      acceptedIntervalsS = eventIntervalsS.filter((v) => v < 2 * med);
+      if (acceptedIntervalsS.length) {
+        observedIntervalS = median(acceptedIntervalsS);
+        // Only infer whole arm cycles from a trustworthy rhythm — on junk
+        // footage, sparse noise events can also land ~2 s apart. A clip with
+        // one arm tracked well and the other poorly is one-armed by
+        // construction, so it does not have to clear the full 1.8 s: that
+        // edge is where small tracking differences (another decoder, another
+        // phone) used to flip the count between n and 2n.
+        const pcts = [coverage.l_wrist.pctOfPose, coverage.r_wrist.pctOfPose];
+        const oneSided = Math.max(...pcts) >= config.oneSidedMinBestPct && Math.min(...pcts) <= config.oneSidedMaxOtherPct;
+        cycleRegime =
+          acStrength >= config.periodicityMinAc &&
+          (observedIntervalS > config.cycleMaxStrokeS || (oneSided && observedIntervalS > config.oneSidedMinCycleS));
+      }
+    }
+
+    const contribution = cycleRegime ? 2 : 1;
+    const strokeIntervalS = observedIntervalS === null ? null : cycleRegime ? observedIntervalS / 2 : observedIntervalS;
     const bestWrist = coverage.l_wrist.pctOfPose >= coverage.r_wrist.pctOfPose ? "l_wrist" : "r_wrist";
     const posePct = (100 * poseFramesInActiveWindow) / Math.max(1, a1 - a0);
     const { pctOfPose: bestWristPct, longestGapS: bestWristGapS } = coverage[bestWrist];
