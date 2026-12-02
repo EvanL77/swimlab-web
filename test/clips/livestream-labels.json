@@ -7,7 +7,7 @@
       "covers": "last 100 yd (lengths 37-40)",
       "lanes": {
         "4": {
-          "swimmer": "Lyons, Evan (CONN)",
+          "swimmer": "lane4",
           "lengths": [
             {
               "lap_s": 13.55,
@@ -49,7 +49,7 @@
       "covers": "full race (8 lengths)",
       "lanes": {
         "8": {
-          "swimmer": "Miller, Aiden (CONN)",
+          "swimmer": "lane8",
           "lengths": [
             {
               "strokes": 8,
@@ -110,7 +110,7 @@
           ]
         },
         "7": {
-          "swimmer": "Chambon, Loui (HAM)",
+          "swimmer": "lane7",
           "lengths": [
             {
               "strokes": 10,
@@ -171,7 +171,7 @@
           ]
         },
         "4": {
-          "swimmer": "Goepfrich, Jack (AMHE)",
+          "swimmer": "lane4",
           "lengths": [
             {
               "strokes": 10,
