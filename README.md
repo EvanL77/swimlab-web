@@ -1,86 +1,169 @@
-# SwimLab AI Web
+# SwimLab
 
-A small browser app for running MediaPipe pose tracking on a swim video,
-counting strokes from the wrist motion, reviewing the arm overlay,
-checking tracking quality, and exporting the landmarks as JSON.
+[![tests](https://github.com/EvanL77/swimlab-web/actions/workflows/test.yml/badge.svg)](https://github.com/EvanL77/swimlab-web/actions/workflows/test.yml)
 
-## Run locally
+**Count freestyle strokes and measure stroke rate from an ordinary phone
+video, entirely in the browser.**
 
-Open `index.html` in a browser (double-clicking it works), choose a video, and
-select **Analyze**. The page is self-contained, so it needs no server, but
-serving the folder works too:
+**[Try it live →](https://evanl77.github.io/swimlab-web/)** Choose a
+side-view clip of one swimmer and press **Analyze**. The video never
+leaves your computer.
+
+<!-- Screenshot: docs/screenshot.png (the analyzed clip with the arm overlay,
+     stroke ticks and stroke-rate graph) -->
+
+I swim in college, and the two numbers coaches ask for most are stroke
+count per length and stroke rate. Counting them by hand from video is
+slow and easy to get wrong. SwimLab tracks the swimmer's body pose in
+each frame, turns the wrist motion into a signal, and counts strokes
+from it. It then shows every stroke it counted so the swimmer can check
+it and correct it.
+
+## What it does
+
+- **Pose tracking in the browser.** It runs MediaPipe Pose Landmarker
+  (WebAssembly) over the video at a fixed 25 fps. No server, no
+  upload, no account.
+- **Stroke count and stroke rate.** It shows live counts during
+  playback, plus a stroke-rate graph over the whole swim.
+- **Review and correction.** Every counted stroke is a tick on the
+  timeline. The app flags the strokes it is least sure about (long gaps,
+  faint peaks, two strokes very close together) and asks a yes/no
+  question about each one. You can add or remove strokes by hand, and the
+  metrics update right away.
+- **Tracking quality report.** The app says when the footage is too
+  poorly tracked to trust instead of showing a number that looks
+  confident.
+- **Export.** It downloads the raw landmarks as JSON for further
+  analysis.
+
+## How the counter works
+
+```
+video ──► MediaPipe pose (33 landmarks / frame)
+      ──► per-wrist signal: (wrist_y − mid_shoulder_y) / torso_length
+      ──► active-swim window ─► fill gaps < 0.5 s ─► Savitzky–Golay smoothing
+      ──► stroke period by autocorrelation
+      ──► peak detection (prominence ≥ 0.5 σ, spacing ≥ 0.7 × period)
+      ──► merge left/right peaks within 0.35 × period
+      ──► stroke events ─► count, rate, per-stroke flags
+```
+
+Normalizing by torso length makes the signal independent of how far away
+the swimmer is. Two details took the most work:
+
+- **Wrist label swaps.** As the body rolls, MediaPipe often swaps the
+  left and right wrists, so both signals can fire on the same stroke.
+  Peaks from the two wrists that land within 0.35 of a stroke period are
+  merged into one stroke.
+- **One-arm tracking.** From a side view, the far arm is often hidden by
+  the body. When the rhythm is clearly periodic and events come more than
+  1.8 s apart, or more than 1.4 s apart with only one arm tracked well,
+  each event is a full arm cycle and counts as two strokes.
+
+The algorithm is a port of a pipeline I first built and validated in
+Python for a companion iOS app. To keep the two from drifting apart, the
+tests replay the Python pipeline's recorded inputs and require **every
+intermediate stage** (signal, gap filling, smoothing, period, peaks) to
+match the Python output within 1e-6. A port bug then shows up at the
+stage that caused it, not as an unexplained wrong count.
+
+## How accurate is it?
+
+Scored against my own hand counts (every hand entry is one stroke) with
+`node test/evaluate.mjs`:
+
+| Footage | Clips | Within ±1 stroke |
+|---|---|---|
+| Deck-level side view, filmed by me (the target use) | 4 | **3** |
+| Internet clips (broadcasts, screen recordings, shorts) | 6 | 1 |
+| All | 10 | 4 |
+
+Nearly all the misses come from **tracking, not counting.** On the three
+worst clips MediaPipe finds a pose in only 3–12% of frames, and on the
+worst four it never holds the swimmer for more than 0.44 s at a time,
+less than half a stroke cycle. No counting logic can recover strokes the
+tracker never saw, so the app flags this footage instead of guessing.
+All but one of the clips that missed by more than one stroke were
+flagged. The exception is a short clip that cuts from a close to a wide
+view partway through.
+
+That finding shaped the next step. The plan in
+[docs/product-plan.md](docs/product-plan.md) replaces the full-body pose
+front end with a swimmer detector and tracker, and measures strokes
+inside the swimmer's own region. It also builds a larger hand-labeled
+test set from real race footage (per-length stroke counts and lap times
+for a NESCAC livestream, in `test/clips/livestream-labels.json`).
+
+### Known limitations
+
+- It needs a steady, roughly perpendicular side view with one swimmer
+  fully in frame. Distant, oblique, panning or screen-recorded footage
+  tracks poorly.
+- It handles freestyle only.
+- Strokes inside tracking gaps are never seen. The review step asks
+  about long gaps so you can add them back.
+
+## Run it locally
+
+Open `index.html` in a browser. It is one self-contained file on
+purpose: browsers refuse to load sibling scripts from a page opened from
+disk, so keeping everything inline means double-clicking the file just
+works. MediaPipe and its model load from public CDNs, so the page needs
+an internet connection when it starts. To serve it instead:
 
 ```bash
 python3 -m http.server 8123
 ```
 
-If tracking slows to about one frame per second, bring the tab to the
-foreground: browsers can throttle the frame callbacks it waits on in background
-tabs.
+Keep the tab in front while it analyzes. Browsers slow down the frame
+callbacks in background tabs.
 
-The MediaPipe library and pose model load from their public CDNs, so an internet
-connection is required when the page starts.
+## Tests and evaluation
 
-## Playback overlay
-
-Playback defaults to **Off**, a clear view of the swim. Use the **Overlay**
-menu on the video to switch to **Arms** (shoulder–elbow–wrist lines with blue
-left and orange right wrist markers matching the chart, without the head and
-torso) or **Full pose** for tracking inspection.
-The menu only changes the drawing; pose extraction, counting, and exports
-use all the original landmarks.
-
-## Stroke counting
-
-The counter (the `<script id="analysis">` tag in `index.html`, kept inline so
-the page works from disk) is a port of the SwimLab Phase 0 analysis pipeline,
-the same algorithm as the Python validator and the iOS `AnalysisEngine`. For
-each wrist it tracks `(wrist_y - mid_shoulder_y) / torso_length`, smooths it,
-estimates the stroke period by autocorrelation, and counts peaks, merging
-near-simultaneous left/right peaks because MediaPipe swaps wrist labels as the
-body rolls. When only one arm is tracked cleanly, each arm cycle counts as two
-strokes. Every hand entry is one stroke.
-
-Counting is only as good as the tracking. It works best on a steady,
-perpendicular side view from deck level with the whole swimmer in frame and
-the swimmer filling a good part of the frame. Distant, oblique, or
-screen-recorded footage tracks poorly. The app warns when tracking misses the
-Phase 0 gate's criteria (pose in at least 60% of the active swim, the clearest
-wrist in at least 80% of those frames, no gap over 1 s) or when the wrist
-rhythm is too weak to trust; strokes inside tracking gaps are never seen.
-
-The one-arm doubling assumes training pace: it treats events more than 1.8 s
-apart as full arm cycles. At race pace a full cycle is shorter than that, so
-footage that tracks only one arm can be counted at half its strokes.
-
-## Tests
+Requires Node 20 or later. There are no dependencies to install.
 
 ```bash
 node --test test/analysis.test.mjs
 ```
 
-The tests replay the Phase 0 fixtures in `test/fixtures/` (copied from
-`swimlab-ai/phase0/fixtures`) and require every pipeline stage to match the
-Python output within 1e-6, plus the final count, rate, period, and cycle
-regime in `expected.json`.
-
-To measure accuracy rather than parity, score the counter against hand counts:
-
 ```bash
 node test/evaluate.mjs
 ```
 
-`test/clips/` holds the landmarks this app extracted from each clip in
-`data/clips`, with the hand counts in `labels.json`.
+The first command checks that the port matches the Python pipeline
+stage by stage (fixtures in `test/fixtures/`). The second measures
+accuracy against the hand counts in `test/clips/labels.json`, using the
+landmarks the app extracted from each clip. The source videos are not in
+the repo.
 
-To score a tracking change, re-extract the clips with the harness, which runs
-the page's own extraction code (the `<script id="tracking">` tag):
+To score a change to the tracking front end, re-extract landmarks with
+the harness, which runs the page's own extraction code:
 
 ```bash
 node test/extract-server.mjs
 ```
 
-Open `http://localhost:8124/test/extract.html?rotation=none` (or `cw` / `ccw`
-to turn frames a quarter turn first) and keep the tab in front until it
-finishes. It writes `test/extracted/<variant>/`, which you score with
-`node test/evaluate.mjs test/extracted/<variant>`.
+Open `http://localhost:8124/test/extract.html?rotation=none` (or `cw` /
+`ccw` to turn frames a quarter turn first) and keep the tab in front
+until it finishes. Then score the result:
+
+```bash
+node test/evaluate.mjs test/extracted/none
+```
+
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `index.html` | The whole app: UI, tracking (`<script id="tracking">`), counter (`<script id="analysis">`) |
+| `test/analysis.test.mjs` | Stage-by-stage parity tests against the Python pipeline |
+| `test/evaluate.mjs` | Accuracy report against hand counts |
+| `test/clips/` | Extracted landmarks and hand labels for the evaluation clips |
+| `test/extract*.{html,mjs}` | Harness for re-extracting landmarks in a real browser |
+| `docs/product-plan.md` | Failure analysis and the plan for race footage |
+| `docs/stroke-review-features.md` | Design notes for the review and correction features |
+
+## License
+
+[MIT](LICENSE)

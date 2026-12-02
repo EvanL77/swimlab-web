@@ -1,0 +1,19 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Parity tests against the Python pipeline
+        run: node --test test/analysis.test.mjs
+      - name: Accuracy against hand counts
+        run: node test/evaluate.mjs
