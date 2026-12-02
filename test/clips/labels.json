@@ -1,5 +1,9 @@
 {
   "note": "Hand counts for the clips in data/clips (every hand entry = 1 stroke), with the landmarks the browser app extracted from each clip in this folder. Score counting changes with: node test/evaluate.mjs",
+  "sources": {
+    "pool": "Filmed by Evan, in data/clips/pool_clips. These are the main focus: tune and judge the counter on these first.",
+    "internet": "Pulled from the internet (screen recordings, broadcasts, shorts). Format and quality may not be what the app should expect (framing, cuts, panning, compression), so treat these as secondary and do not trade pool-clip accuracy for them."
+  },
   "extraction": {
     "date": "2026-10-11",
     "app": "swimlab-web index.html (stroke counting branch, uncommitted)",
@@ -7,15 +11,15 @@
     "sample_fps": 25
   },
   "clips": {
-    "ben.MOV": { "manual": 12 },
-    "jcc_v2.mov": { "manual": 10 },
-    "yt_short.mp4": { "manual": 11, "note": "Full 16.6 s clip, which cuts from a close to a wide view near 12.5 s. The trimmed Phase 0 fixture (0-12.5 s) is labeled 13; which window to count is still open." },
-    "ben2.MOV": { "manual": 13 },
-    "evan2.MOV": { "manual": 11 },
-    "wiffen.mov": { "manual": 8, "note": "Screen recording of an Instagram post." },
-    "ncaa.MOV": { "manual": 6, "note": "Screen-recorded broadcast; camera pans with the swimmer; race pace." },
-    "1500.mov": { "manual": 6 },
-    "100.mov": { "manual": [6, 7], "note": "Counted as 6 or 7." },
-    "50.mov": { "manual": 8, "approximate": true, "note": "Counted as about 8." }
+    "ben.MOV": { "manual": 12, "source": "pool" },
+    "jcc_v2.mov": { "manual": 10, "source": "pool" },
+    "ben2.MOV": { "manual": 13, "source": "pool" },
+    "evan2.MOV": { "manual": 11, "source": "pool" },
+    "yt_short.mp4": { "manual": 13, "source": "internet", "note": "Full 16.6 s clip, which cuts from a close to a wide view near 12.5 s. Recounted as 13 (was 11)." },
+    "wiffen.mov": { "manual": 8, "source": "internet", "note": "Screen recording of an Instagram post." },
+    "ncaa.MOV": { "manual": 6, "source": "internet", "note": "Screen-recorded broadcast; camera pans with the swimmer; race pace." },
+    "1500.mov": { "manual": 7, "source": "internet", "note": "Recounted as 7 (was 6)." },
+    "100.mov": { "manual": [6, 7], "source": "internet", "note": "Counted as 6 or 7." },
+    "50.mov": { "manual": 8, "source": "internet" }
   }
 }
