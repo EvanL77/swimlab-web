@@ -57,6 +57,12 @@ freestyle metrics accurate enough to coach from: stroke count, stroke rate
 All five misses undercount, all five show a warning, and they are the clips
 with the poorest tracking: a pose is found in only 3 to 56% of their frames.
 
+> **Update, 2026-12-02:** two clips were recounted by hand (`yt_short.mp4`
+> 11 → 13, `1500.mov` 6 → 7). With those labels the same run gives 4 of 10
+> overall and 3 of 4 with no warning. `yt_short.mp4` is now a miss of two
+> strokes that shows no warning: it cuts from a close to a wide view
+> partway through. The current numbers are in the README.
+
 ### Why the misses happen
 
 How long MediaPipe holds a pose before losing it, from the landmarks in
