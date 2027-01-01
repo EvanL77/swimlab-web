@@ -1062,7 +1062,7 @@ const SwimLabAnalysis = (() => {
     // and takes its time from that arm's peak.
     const oneArm = cycleRegime && armIntervalS !== null;
     const eventPeaks = oneArm ? fillSwappedEvents(armEvents, groups, raw[bestWrist], armIntervalS) : groups;
-    const eventIntervalS = oneArm ? armIntervalS : observedIntervalS;
+    const eventIntervalS = oneArm ? eventInterval(eventPeaks) : observedIntervalS;
     const contribution = cycleRegime ? 2 : 1;
     const strokeIntervalS = eventIntervalS === null ? null : eventIntervalS / contribution;
 

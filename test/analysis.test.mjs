@@ -280,6 +280,16 @@ test("one-sided tracking doubles events between 1.4 and 1.8 s apart", () => {
     assert.deepEqual(kept.events.map((e) => e.tMS), [400, 2000, 3600, 5200, 6800, 8400, 10000, 11600], `back at ${toMS}`);
   }
 
+  // The rate comes from the corrected times: peaks 2 s apart, one of them swapped.
+  const short = Array.from({ length: 140 }, (_, i) => {
+    const t = i / fps;
+    const near = point(0.3, 0.45 + 0.08 * Math.sin(Math.PI * (t - 0.02)));
+    const swap = t >= 4.16 && t < 4.72;
+    return { tMS: Math.round(t * 1000), landmarks: { ...frames[0].landmarks, l_wrist: swap ? hidden : near, r_wrist: swap ? near : hidden } };
+  });
+  assert.deepEqual(analyzeStrokes(short, fps).events.map((e) => e.tMS), [520, 2520, 4520]);
+  assert.ok(Math.abs(analyzeStrokes(short, fps).rateSpm - 60) < 1e-9);
+
   // The same rhythm with both arms tracked counts each event once.
   const both = frames.map((f) => ({ ...f, landmarks: { ...f.landmarks, r_wrist: f.landmarks.l_wrist } }));
   assert.equal(analyzeStrokes(both, fps).cycleRegime, false);
