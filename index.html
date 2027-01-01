@@ -507,6 +507,9 @@
 //   7. if the rhythm is clearly periodic and events are > 1.8 s apart, or
 //      > 1.4 s apart with only one arm tracked well, they are whole arm
 //      cycles from one cleanly tracked arm: each counts as 2.
+//   8. with one arm tracked, keep only that arm's peaks, spaced by that arm's
+//      own rhythm, and carry the rhythm
+//      back over the start of the swim if the wrist was not yet tracked there.
 const SwimLabAnalysis = (() => {
   "use strict";
 
@@ -528,6 +531,15 @@ const SwimLabAnalysis = (() => {
     oneSidedMinBestPct: 90,
     oneSidedMaxOtherPct: 50,
     oneSidedMinCycleS: 1.4,
+    // Strokes placed by rhythm before a one-sided clip's first peak: at most
+    // this many arm cycles, since the estimate drifts the further back it goes.
+    leadInMaxCycles: 2,
+    // ... and only while the wrist travels at least this many torso lengths
+    // along the body per stroke: someone standing or gliding is not stroking.
+    leadInMinTravel: 0.5,
+    // The last estimated stroke still counts if it lands at most this fraction
+    // of a stroke after the swim ends: the rhythm is not exact to the frame.
+    tailToleranceStrokes: 0.25,
   });
 
   // The Phase 0 gate's tracking criteria (signed off 2026-07-07), measured over
@@ -818,6 +830,113 @@ const SwimLabAnalysis = (() => {
 
   // ------------------------------------------------------------------ analysis
 
+  // Intervals of 2x the median or more span an excluded gap or a missed stroke.
+  function acceptedIntervals(intervals) {
+    const med = median(intervals);
+    return intervals.filter((v) => v < 2 * med);
+  }
+
+  // Median seconds between events; needs at least two events.
+  function eventInterval(events) {
+    return median(acceptedIntervals(events.slice(1).map((g, i) => (g[0].tMS - events[i][0].tMS) / 1000)));
+  }
+
+  // The events the tracked wrist had a peak in, that peak first.
+  function trackedArmEvents(groups, wrist) {
+    return groups
+      .filter((g) => g.some((p) => p.wrist === wrist))
+      .map((g) => [...g.filter((p) => p.wrist === wrist), ...g.filter((p) => p.wrist !== wrist)]);
+  }
+
+  // The tracked arm's cycle by autocorrelation in real time: a dropout counts
+  // as no evidence (zero) where it happened. dominantPeriodFrames closes the
+  // gaps up instead, which shortens the cycle on a clip with long dropouts.
+  function armPeriodFrames(signal, fps, config) {
+    const m = mean(signal.filter(Number.isFinite));
+    const x = signal.map((v) => (Number.isFinite(v) ? v - m : 0));
+    const at = (lag) => {
+      let sum = 0;
+      for (let i = 0; i < x.length - lag; i++) sum += x[i] * x[i + lag];
+      return sum;
+    };
+    const zero = at(0);
+    const lo = Math.max(1, Math.trunc(config.minPeriodS * fps));
+    const hi = Math.min(x.length - 1, Math.trunc(config.maxPeriodS * fps));
+    if (!(zero > 0) || hi <= lo) return null;
+    const ac = Array.from({ length: hi - lo }, (_, i) => at(lo + i) / zero);
+    let best = null;
+    for (const p of localMaxima(ac)) if (best === null || ac[p] > ac[best]) best = p;
+    return best !== null && ac[best] >= config.periodicityMinAc ? best + lo : null;
+  }
+
+  // Of events closer together than minS, keep the higher peak: the first frame
+  // after a dropout can pass for a peak while the arm is already on its way.
+  function spaceEvents(events, smoothed, minS) {
+    const height = (i) => smoothed[events[i][0].frameIndex];
+    const kept = [];
+    for (const i of events.map((_, i) => i).sort((a, b) => height(b) - height(a) || a - b)) {
+      if (kept.every((k) => Math.abs(events[k][0].tMS - events[i][0].tMS) / 1000 >= minS)) kept.push(i);
+    }
+    return kept.sort((a, b) => a - b).map((i) => events[i]);
+  }
+
+  // MediaPipe can give the tracked arm the other label for a moment. A peak from
+  // the other wrist counts if the tracked one has no signal there and the peak
+  // is on its rhythm: within 0.3 of a whole number of cycles from the events on
+  // both sides. The far arm's own strokes fall halfway between. If the tracked
+  // wrist's own peak in that event is just where its signal cuts in or out, the
+  // other wrist saw the real one, and the event takes its time from there.
+  function fillSwappedEvents(armEvents, groups, trackedRaw, intervalS) {
+    const cycles = (from, to) => (to[0].tMS - from[0].tMS) / 1000 / intervalS;
+    const onRhythm = (c) => c >= 0.7 && Math.abs(c - Math.round(c)) <= 0.3;
+    const missing = (p) => !Number.isFinite(trackedRaw[p.frameIndex]);
+    const atEdge = ({ frameIndex: i }) => !Number.isFinite(trackedRaw[i - 1]) || !Number.isFinite(trackedRaw[i + 1]);
+    const events = armEvents.map((g) => {
+      const seen = atEdge(g[0]) && g.find(missing);
+      return seen ? [seen, ...g.filter((p) => p !== seen)] : g;
+    });
+    const filled = [events[0]];
+    for (const next of events.slice(1)) {
+      for (const g of groups) {
+        if (g[0].tMS <= filled.at(-1)[0].tMS || g[0].tMS >= next[0].tMS) continue;
+        if (missing(g[0]) && onRhythm(cycles(filled.at(-1), g)) && onRhythm(cycles(g, next))) filled.push(g);
+      }
+      filled.push(next);
+    }
+    return filled;
+  }
+
+  // How far the wrist moves along the body within [fromMS, toMS), in torso
+  // lengths. Low-visibility positions count: this asks if the arm is moving
+  // at all, where the wrist is by definition not tracked well.
+  function wristTravel(frames, fromMS, toMS, wrist) {
+    let lowest = Infinity;
+    let highest = -Infinity;
+    for (const { tMS, landmarks: l } of frames) {
+      if (tMS < fromMS || tMS >= toMS || !l || ![...TORSO, wrist].every((k) => l[k])) continue;
+      const sx = (l.l_shoulder.x + l.r_shoulder.x) / 2;
+      const sy = (l.l_shoulder.y + l.r_shoulder.y) / 2;
+      const ux = sx - (l.l_hip.x + l.r_hip.x) / 2;
+      const uy = sy - (l.l_hip.y + l.r_hip.y) / 2;
+      const along = ((l[wrist].x - sx) * ux + (l[wrist].y - sy) * uy) / (ux * ux + uy * uy);
+      if (!Number.isFinite(along)) continue;
+      lowest = Math.min(lowest, along);
+      highest = Math.max(highest, along);
+    }
+    return highest > lowest ? highest - lowest : 0;
+  }
+
+  // Time of the earliest frame reachable back from `index` without a dropout
+  // of maxInterpolationGapS or more in the detected pose.
+  function swimmerInViewSince(frames, index, fps, config) {
+    const maxGap = roundHalfEven(config.maxInterpolationGapS * fps);
+    let earliest = index;
+    for (let i = index - 1; i >= 0 && earliest - i <= maxGap; i--) {
+      if (frames[i].landmarks !== null) earliest = i;
+    }
+    return frames[earliest].tMS;
+  }
+
   /**
    * @param {{tMS: number, landmarks: object|null}[]} frames strictly increasing tMS
    * @param {number} fps sampling rate of `frames`
@@ -903,55 +1022,85 @@ const SwimLabAnalysis = (() => {
       };
     }
 
+    const bestWrist = coverage.l_wrist.pctOfPose >= coverage.r_wrist.pctOfPose ? "l_wrist" : "r_wrist";
     const eventIntervalsS = groups.slice(1).map((g, i) => (g[0].tMS - groups[i][0].tMS) / 1000);
     let acceptedIntervalsS = [];
     let observedIntervalS = null;
-    let cycleRegime = false;
     if (groups.length >= 3) {
       // Intervals > 2× median span an excluded gap or a missed stroke.
-      const med = median(eventIntervalsS);
-      acceptedIntervalsS = eventIntervalsS.filter((v) => v < 2 * med);
-      if (acceptedIntervalsS.length) {
-        observedIntervalS = median(acceptedIntervalsS);
-        // Only infer whole arm cycles from a trustworthy rhythm — on junk
-        // footage, sparse noise events can also land ~2 s apart. A clip with
-        // one arm tracked well and the other poorly is one-armed by
-        // construction, so it does not have to clear the full 1.8 s: that
-        // edge is where small tracking differences (another decoder, another
-        // phone) used to flip the count between n and 2n.
-        const pcts = [coverage.l_wrist.pctOfPose, coverage.r_wrist.pctOfPose];
-        const oneSided = Math.max(...pcts) >= config.oneSidedMinBestPct && Math.min(...pcts) <= config.oneSidedMaxOtherPct;
-        cycleRegime =
-          acStrength >= config.periodicityMinAc &&
-          (observedIntervalS > config.cycleMaxStrokeS || (oneSided && observedIntervalS > config.oneSidedMinCycleS));
-      }
+      acceptedIntervalsS = acceptedIntervals(eventIntervalsS);
+      if (acceptedIntervalsS.length) observedIntervalS = median(acceptedIntervalsS);
     }
 
-    const contribution = cycleRegime ? 2 : 1;
-    const strokeIntervalS = observedIntervalS === null ? null : cycleRegime ? observedIntervalS / 2 : observedIntervalS;
-    const bestWrist = coverage.l_wrist.pctOfPose >= coverage.r_wrist.pctOfPose ? "l_wrist" : "r_wrist";
+    // One arm tracked well and the other poorly: only the tracked arm's events
+    // are strokes to trust. The other wrist shows up in snatches, and a stray
+    // peak from it would add two strokes that never happened. That arm
+    // needs a rhythm of its own (a period and two events); without one, all
+    // events count.
+    const pcts = [coverage.l_wrist.pctOfPose, coverage.r_wrist.pctOfPose];
+    const oneSided = Math.max(...pcts) >= config.oneSidedMinBestPct && Math.min(...pcts) <= config.oneSidedMaxOtherPct;
+    const { smoothed: bestSmoothed } = wrists[bestWrist];
+    const armPeriodS = oneSided ? armPeriodFrames(bestSmoothed.slice(a0, a1), fps, config) / fps : 0;
+    const armEvents = oneSided ? spaceEvents(trackedArmEvents(groups, bestWrist), bestSmoothed, 0.7 * armPeriodS) : [];
+    const armIntervalS = armEvents.length >= 2 && armPeriodS > 0 ? eventInterval(armEvents) : null;
+
+    // Only infer whole arm cycles from a trustworthy rhythm — on junk footage,
+    // sparse noise events can also land ~2 s apart. A one-sided clip is
+    // one-armed by construction, so it does not have to clear the full 1.8 s:
+    // that edge is where small tracking differences (another decoder, another
+    // phone) used to flip the count between n and 2n.
+    const intervalS = armIntervalS ?? observedIntervalS;
+    const cycleRegime =
+      intervalS !== null &&
+      (armIntervalS !== null || acStrength >= config.periodicityMinAc) &&
+      (intervalS > config.cycleMaxStrokeS || (oneSided && intervalS > config.oneSidedMinCycleS));
+
     const posePct = (100 * poseFramesInActiveWindow) / Math.max(1, a1 - a0);
     const { pctOfPose: bestWristPct, longestGapS: bestWristGapS } = coverage[bestWrist];
 
-    // Per-stroke timestamps for a live counter. A group's own peak is one
+    // In one-arm mode every counted event is a full cycle of the tracked arm
+    // and takes its time from that arm's peak.
+    const oneArm = cycleRegime && armIntervalS !== null;
+    const eventPeaks = oneArm ? fillSwappedEvents(armEvents, groups, raw[bestWrist], armIntervalS) : groups;
+    const eventIntervalS = oneArm ? eventInterval(eventPeaks) : observedIntervalS;
+    const contribution = cycleRegime ? 2 : 1;
+    const strokeIntervalS = eventIntervalS === null ? null : eventIntervalS / contribution;
+
+    // Per-stroke timestamps for a live counter. An event's own peak is one
     // stroke; in cycle regime it stands for a whole arm cycle, and the second,
-    // untracked stroke falls elsewhere in that cycle, not at the detected
-    // peak — approximated at the midpoint to the next detected peak (or, for
-    // the last group, one stroke interval past it, but no later than the end
-    // of the active swim, so the live count still reaches the total before
-    // the clip ends), so the live count advances by one near each stroke
-    // instead of jumping by two at once.
+    // untracked stroke is placed at the midpoint to the next event. After the
+    // last event it goes one stroke interval on. If the swim ends well before, a
+    // one-arm clip leaves it out, as it was never swum; otherwise the tracking
+    // is too loose to say, and it is held at the end of the swim.
     const activeEndMS = frames[Math.min(a1, frames.length - 1)].tMS;
-    const eventStrokeTimesMS = groups.map((peaks, i) => {
+    const eventStrokeTimesMS = eventPeaks.map((peaks, i) => {
       const peakMS = peaks[0].tMS;
       if (contribution === 1) return [peakMS];
-      const nextMS = i + 1 < groups.length ? groups[i + 1][0].tMS : null;
-      return [peakMS, nextMS !== null ? (peakMS + nextMS) / 2 : Math.min(peakMS + strokeIntervalS * 1000, activeEndMS)];
+      if (i + 1 < eventPeaks.length) return [peakMS, (peakMS + eventPeaks[i + 1][0].tMS) / 2];
+      const lastMS = peakMS + strokeIntervalS * 1000;
+      const latestMS = activeEndMS + config.tailToleranceStrokes * strokeIntervalS * 1000;
+      return oneArm && lastMS > latestMS ? [peakMS] : [peakMS, Math.min(lastMS, activeEndMS)];
     });
+
+    // The stroke before the first peak belongs to the untracked arm, and the
+    // tracked wrist itself is often found late. Carry the rhythm back while a
+    // swimmer is in view and moving that arm. These strokes belong to the first
+    // event, as estimates.
+    if (oneArm && eventPeaks.length) {
+      const [first] = eventPeaks[0];
+      const fromMS = swimmerInViewSince(frames, first.frameIndex, fps, config);
+      const leadInMS = [];
+      for (let k = 1; k <= 2 * config.leadInMaxCycles; k++) {
+        const t = Math.round(first.tMS - k * strokeIntervalS * 1000);
+        if (t < fromMS || wristTravel(frames, t, t + strokeIntervalS * 1000, bestWrist) < config.leadInMinTravel) break;
+        leadInMS.unshift(t);
+      }
+      eventStrokeTimesMS[0] = [...leadInMS, ...eventStrokeTimesMS[0]];
+    }
     const strokeTimesMS = eventStrokeTimesMS.flat().sort((a, b) => a - b);
 
     return {
-      strokeCount: groups.length * contribution,
+      strokeCount: strokeTimesMS.length,
       rateSpm: strokeIntervalS ? 60 / strokeIntervalS : null,
       strokeIntervalS,
       cycleRegime,
@@ -961,8 +1110,12 @@ const SwimLabAnalysis = (() => {
       activeWindow: {
         start: a0,
         endExclusive: a1,
-        startMS: frames[a0].tMS,
+        // Lead-in strokes are part of the swim, as in editStrokes.
+        startMS: Math.min(frames[a0].tMS, strokeTimesMS[0] ?? Infinity),
         endMS: activeEndMS,
+        // What the tracking figures cover: no lead-in strokes, no corrections.
+        measuredStartMS: frames[a0].tMS,
+        measuredEndMS: activeEndMS,
       },
       poseFramesInActiveWindow,
       tracking: {
@@ -977,7 +1130,7 @@ const SwimLabAnalysis = (() => {
           bestWristGapS <= TRACKING_GATE.maxBestWristGapS,
       },
       rawPeakCount: allPeaks.length,
-      events: groups.map((peaks, i) => ({ tMS: peaks[0].tMS, contribution, peaks, strokeTimesMS: eventStrokeTimesMS[i] })),
+      events: eventPeaks.map((peaks, i) => ({ tMS: peaks[0].tMS, contribution, peaks, strokeTimesMS: eventStrokeTimesMS[i] })),
       strokeTimesMS,
       trace: {
         combinedRaw,
@@ -989,6 +1142,7 @@ const SwimLabAnalysis = (() => {
         eventIntervalsS,
         acceptedIntervalsS,
         observedIntervalS,
+        mergedPeaksMS: groups.map((g) => g[0].tMS),
       },
     };
   }
@@ -1078,10 +1232,24 @@ const SwimLabAnalysis = (() => {
   // added by time. Once edited, every stroke stands on its own (no cycle
   // doubling), and rate is re-measured from the corrected stroke times the way
   // analyzeStrokes measures it. Unedited input is returned as is.
+  // Two strokes this close are the same one. A saved or added stroke can land on
+  // one the counter has: counting both would give an extra stroke and an
+  // enormous (at the same instant, infinite) rate.
+  const MIN_STROKE_GAP_MS = 100;
+  const hasStrokeNear = (times, tMS) => times.some((t) => Math.abs(t - tMS) < MIN_STROKE_GAP_MS);
+
   function editStrokes(base, addedMS, removedMS) {
     if (addedMS.length === 0 && removedMS.length === 0) return base;
     const removed = new Set(removedMS);
-    const times = [...base.strokeTimesMS.filter((t) => !removed.has(t)), ...addedMS].sort((a, b) => a - b);
+    const times = base.strokeTimesMS.filter((t) => !removed.has(t));
+    let changed = times.length !== base.strokeTimesMS.length;
+    for (const t of addedMS) {
+      if (hasStrokeNear(times, t)) continue;
+      times.push(t);
+      changed = true;
+    }
+    if (!changed) return base;
+    times.sort((a, b) => a - b);
     const intervals = times.slice(1).map((t, i) => (t - times[i]) / 1000);
     let strokeIntervalS = null;
     if (times.length >= 3) {
@@ -1100,8 +1268,8 @@ const SwimLabAnalysis = (() => {
       rateSpm: strokeIntervalS ? 60 / strokeIntervalS : null,
       activeWindow: {
         ...activeWindow,
-        startMS: Math.min(activeWindow.startMS, times[0] ?? Infinity),
-        endMS: Math.max(activeWindow.endMS, times.at(-1) ?? -Infinity),
+        startMS: Math.min(activeWindow.measuredStartMS, times[0] ?? Infinity),
+        endMS: Math.max(activeWindow.measuredEndMS, times.at(-1) ?? -Infinity),
       },
     };
   }
@@ -1126,8 +1294,8 @@ const SwimLabAnalysis = (() => {
     const intervalS = strokes.strokeIntervalS;
     const flaggedStrokes = new Set();
     // In cycle regime the second stroke of each cycle is placed by estimate
-    // (and the last one clamped to the end of the swim), so its spacing says
-    // nothing about a double count.
+    // (as are any before the first tracked peak), so its spacing says nothing
+    // about a double count.
     const estimated = new Set(base.events.flatMap((e) => e.strokeTimesMS.filter((t) => t !== e.tMS)));
 
     if (intervalS) {
@@ -1164,7 +1332,8 @@ const SwimLabAnalysis = (() => {
           id: `weak:${event.tMS}`,
           kind: "weak",
           tMS: event.tMS,
-          removeMS: event.strokeTimesMS.filter((t) => current.has(t)),
+          // Lead-in strokes stand on the whole rhythm, not on this peak.
+          removeMS: event.strokeTimesMS.filter((t) => t >= event.tMS && current.has(t)),
           strength,
         });
       }
@@ -1186,6 +1355,7 @@ const SwimLabAnalysis = (() => {
     liveStrokeMetrics,
     strokeRateSeries,
     editStrokes,
+    hasStrokeNear,
     strokeFlags,
     FLAG_CONFIG,
   });
@@ -1350,7 +1520,7 @@ const SwimLabTracking = (() => {
 
 <script type="module">
 const { PoseLandmarker, FilesetResolver } = await import(SwimLabTracking.TASKS_VISION_URL);
-const { TRACKING_GATE, analyzeStrokes, liveStrokeMetrics, strokeRateSeries, editStrokes, strokeFlags } = SwimLabAnalysis;
+const { TRACKING_GATE, analyzeStrokes, liveStrokeMetrics, strokeRateSeries, editStrokes, hasStrokeNear, strokeFlags } = SwimLabAnalysis;
 const { SAMPLE_FPS, WASM_BASE, createLandmarker: newLandmarker, extractFrames } = SwimLabTracking;
 
 const CONNECTIONS = [
@@ -1734,7 +1904,7 @@ el("reviewReplay").addEventListener("click", () => {
 el("addStrokeBtn").addEventListener("click", () => {
   if (!lastResult || !editMode) return;
   const t = Math.round(video.currentTime * 1000);
-  if (lastResult.strokes.strokeTimesMS.includes(t)) return;
+  if (hasStrokeNear(lastResult.strokes.strokeTimesMS, t)) return;
   edits.added.push(t);
   applyEdits();
 });
@@ -1793,8 +1963,10 @@ function showStrokes(s) {
   }
   if (!s.periodic) {
     notes.push("The wrist rhythm is weak, so this count is unreliable.");
-  } else if (s.events.length < 3) {
+  } else if (s.rateSpm === null) {
     notes.push("Too few strokes in the active window to measure a rate.");
+  } else if (s.events.length < 3) {
+    notes.push("Very few strokes in the active window, so the rate is rough.");
   }
   const warn = !s.tracking.ok || !s.periodic || s.events.length < 3;
   if (warn) notes.push("A steady side view with the swimmer large in frame works best.");
@@ -1850,7 +2022,8 @@ function drawSignalChart(ctx, w, h, result, currentS) {
   ctx.textAlign = "center";
   let counted = 0;
   for (const e of strokes.events) {
-    counted += e.contribution;
+    const first = counted + 1;
+    counted += e.strokeTimesMS.length;
     const flagged = e.strokeTimesMS.some((t) => doubtful.has(t));
     ctx.strokeStyle = flagged ? WARN_COLOR : "rgba(255,255,255,0.16)";
     ctx.fillStyle = flagged ? WARN_COLOR : MUTED_COLOR;
@@ -1860,7 +2033,7 @@ function drawSignalChart(ctx, w, h, result, currentS) {
     ctx.lineTo(x(e.tMS), h);
     ctx.stroke();
     // Labels near either edge shift inward rather than clip.
-    const label = e.contribution === 2 ? `${counted - 1}–${counted}` : `${counted}`;
+    const label = counted > first ? `${first}–${counted}` : `${counted}`;
     const half = ctx.measureText(label).width / 2;
     ctx.fillText(label, Math.min(Math.max(x(e.tMS), half), w - half), 13);
   }
@@ -2114,7 +2287,7 @@ function showReport(result) {
 
   const fmtS = (ms) => (ms / 1000).toFixed(1);
   el("qNote").textContent =
-    `Measured over the active swim, ${fmtS(s.activeWindow.startMS)}–${fmtS(s.activeWindow.endMS)} s. ` +
+    `Measured over the active swim, ${fmtS(s.activeWindow.measuredStartMS)}–${fmtS(s.activeWindow.measuredEndMS)} s. ` +
     "Wrist figures are the share of pose frames where that wrist, and the torso it is measured against, were clear enough to use.";
   reportSection.hidden = false;
   emptySection.hidden = true;

@@ -64,6 +64,11 @@ the swimmer is. Two details took the most work:
   the body. When the rhythm is clearly periodic and events come more than
   1.8 s apart, or more than 1.4 s apart with only one arm tracked well,
   each event is a full arm cycle and counts as two strokes.
+  With one arm tracked, events come from that arm only (unless it has
+  no clear rhythm), and the last estimated stroke is left out if the
+  swim ends more than a quarter stroke before it. The rhythm is carried back (at most two cycles)
+  over a start where the wrist was not tracked yet but the arm was
+  moving. Those strokes are estimates.
 
 The algorithm is a port of a pipeline I first built and validated in
 Python for a companion iOS app. To keep the two from drifting apart, the

@@ -129,12 +129,14 @@ for (const [name, want] of Object.entries(expected)) {
       assertClose(result.periodicityStrength, o.selected_period.ac_strength, "selected_period.ac_strength");
       assertClose(trace.dedupTolS, o.dedup_tolerance_s, "dedup_tolerance_s");
       assert.deepEqual(trace.allPeaks.map((p) => p.tMS), o.all_peak_t_ms);
-      assert.deepEqual(result.events.map((e) => e.tMS), o.stroke_t_ms);
+      assert.deepEqual(trace.mergedPeaksMS, o.stroke_t_ms);
       trace.eventIntervalsS.forEach((v, i) => assertClose(v, o.event_intervals_s[i], `event_intervals_s[${i}]`));
       assert.equal(trace.eventIntervalsS.length, o.event_intervals_s.length);
       assert.equal(trace.acceptedIntervalsS.length, o.accepted_intervals_s.length);
       assertClose(trace.observedIntervalS, o.observed_interval_s, "observed_interval_s");
-      assertClose(result.strokeIntervalS, o.stroke_interval_s, "stroke_interval_s");
+      // The oracle halves the merged interval; one-sided clips re-measure it
+      // from the tracked arm alone, covered by the rate tolerance below.
+      assertClose(trace.observedIntervalS / (result.cycleRegime ? 2 : 1), o.stroke_interval_s, "stroke_interval_s");
     });
 
     await t.test("final metrics within expected.json tolerances", () => {
@@ -204,7 +206,7 @@ test("edits and flags: a missed stroke is flagged, and adding it clears the flag
     strokeIntervalS: 1,
     rateSpm: 60,
     strokeCount: times.length,
-    activeWindow: { startMS: 500, endMS: 8500 },
+    activeWindow: { startMS: 500, endMS: 8500, measuredStartMS: 500, measuredEndMS: 8500 },
     events: times.map((tMS) => ({ tMS, contribution: 1, peaks: [], strokeTimesMS: [tMS] })),
     trace: { wrists: {} },
   };
@@ -221,6 +223,10 @@ test("edits and flags: a missed stroke is flagged, and adding it clears the flag
   assert.equal(fixed.strokeCount, 8);
   assert.equal(fixed.rateSpm, 60);
   assert.deepEqual(strokeFlags(base, fixed), []);
+
+  // A saved correction can land on a stroke the counter now finds by itself.
+  const same = editStrokes(base, [base.strokeTimesMS[1], base.strokeTimesMS[1] + 20], []);
+  assert.equal(same, base, "nothing changed, so nothing is edited");
 
   // A stroke added outside the detected swim stretches the swim to cover it.
   assert.equal(editStrokes(base, [9500], []).activeWindow.endMS, 9500);
@@ -257,9 +263,129 @@ test("one-sided tracking doubles events between 1.4 and 1.8 s apart", () => {
   assert.ok(r.trace.observedIntervalS > 1.4 && r.trace.observedIntervalS < 1.8, `interval ${r.trace.observedIntervalS}`);
   assert.ok(r.tracking.coverage.l_wrist.pctOfPose >= 90 && r.tracking.coverage.r_wrist.pctOfPose <= 50);
   assert.equal(r.cycleRegime, true);
-  assert.equal(r.strokeCount, 2 * r.events.length);
+  assert.equal(r.strokeCount, 18);
+  assert.equal(r.strokeCount, r.strokeTimesMS.length);
+  assert.ok(r.events.every((e) => e.contribution === 2));
+
+  // The near arm takes the other label over its peak at 3.6 s. Coming back at
+  // 4 s it leaves a false peak at the edge; at 4.2 s it leaves none.
+  const swapped = (toMS) => frames.slice(0, 12.6 * fps).map((f) => {
+    const { l_wrist, ...rest } = f.landmarks;
+    const swap = f.tMS >= 3200 && f.tMS < toMS;
+    return { ...f, landmarks: { ...rest, l_wrist: swap ? hidden : l_wrist, r_wrist: swap ? l_wrist : hidden } };
+  });
+  for (const toMS of [4000, 4200]) {
+    const kept = analyzeStrokes(swapped(toMS), fps);
+    assert.equal(kept.strokeCount, 16, `back at ${toMS}`);
+    assert.deepEqual(kept.events.map((e) => e.tMS), [400, 2000, 3600, 5200, 6800, 8400, 10000, 11600], `back at ${toMS}`);
+  }
+
+  // The rate comes from the corrected times: peaks 2 s apart, one of them swapped.
+  const short = Array.from({ length: 140 }, (_, i) => {
+    const t = i / fps;
+    const near = point(0.3, 0.45 + 0.08 * Math.sin(Math.PI * (t - 0.02)));
+    const swap = t >= 4.16 && t < 4.72;
+    return { tMS: Math.round(t * 1000), landmarks: { ...frames[0].landmarks, l_wrist: swap ? hidden : near, r_wrist: swap ? near : hidden } };
+  });
+  assert.deepEqual(analyzeStrokes(short, fps).events.map((e) => e.tMS), [520, 2520, 4520]);
+  assert.ok(Math.abs(analyzeStrokes(short, fps).rateSpm - 60) < 1e-9);
 
   // The same rhythm with both arms tracked counts each event once.
   const both = frames.map((f) => ({ ...f, landmarks: { ...f.landmarks, r_wrist: f.landmarks.l_wrist } }));
   assert.equal(analyzeStrokes(both, fps).cycleRegime, false);
+});
+
+test("one-sided strokes come from the tracked arm, reach back to the start and stop at the end", () => {
+  // Near (left) wrist deepest at 1, 3, 5 ... 13 s, untracked before 2 s. The
+  // far wrist is seen only from 7.4 to 8.6 s, with a stray peak at 8 s. The
+  // clip ends at 13.6 s, before the far arm's stroke at 14 s.
+  const fps = 25;
+  const point = (x, y) => ({ x, y, visibility: 0.99 });
+  const hidden = { x: 0.5, y: 0.5, visibility: 0.1 };
+  // Along the body the arm swings a full torso length each way.
+  const near = (t, visibility) => ({ x: 0.4 + 0.2 * Math.sin(Math.PI * t), y: 0.45 - 0.08 * Math.cos(Math.PI * t), visibility });
+  const clip = (inViewFromS, still = false) =>
+    Array.from({ length: 13.6 * fps }, (_, i) => {
+      const t = i / fps;
+      const landmarks = {
+        l_shoulder: point(0.4, 0.4),
+        r_shoulder: point(0.41, 0.4),
+        l_hip: point(0.6, 0.42),
+        r_hip: point(0.61, 0.42),
+        l_wrist: t >= 2 ? near(t, 0.99) : still ? hidden : near(t, 0.1),
+        r_wrist: t > 7.4 && t < 8.6 ? point(0.3, 0.45 + 0.08 * Math.cos(Math.PI * (t - 8))) : hidden,
+      };
+      return { tMS: Math.round(t * 1000), landmarks: t < inViewFromS ? null : landmarks };
+    });
+
+  const r = analyzeStrokes(clip(0), fps);
+  assert.equal(r.cycleRegime, true);
+  assert.ok(r.trace.allPeaks.some((p) => p.wrist === "r_wrist"), "the stray peak is really there");
+  assert.deepEqual(r.events.map((e) => e.tMS), [3000, 5000, 7000, 9000, 11000, 13000]);
+  // 0 to 2 s are carried back; nothing at 8 s beyond the ordinary estimate; no 14 s.
+  assert.deepEqual(r.strokeTimesMS, [0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000, 13000]);
+  assert.equal(r.strokeCount, 14);
+  assert.equal(r.rateSpm, 60);
+  assert.equal(r.activeWindow.startMS, 0, "the swim starts with its first stroke");
+  assert.ok(r.activeWindow.measuredStartMS > 1000, "tracking is measured only where a wrist was seen");
+  assert.equal(analysis.strokeRateSeries(r).points.length, 5, "estimates add no rate points");
+  // Without its lead-in strokes the swim starts where tracking does.
+  assert.equal(analysis.editStrokes(r, [], [0, 1000, 2000]).activeWindow.startMS, r.activeWindow.measuredStartMS);
+  // Doubting the first peak leaves the lead-in: it stands on the whole rhythm.
+  const weak = analysis.strokeFlags(r, r, { ...analysis.FLAG_CONFIG, weakProminenceRatio: 100 }).filter((f) => f.kind === "weak");
+  assert.deepEqual(weak[0].removeMS, [3000, 4000]);
+
+  // No swimmer in view, no strokes: only what follows 1.5 s is carried back.
+  assert.equal(analyzeStrokes(clip(1.5), fps).strokeTimesMS[0], 2000);
+  // In view but with the arm still until 2 s: nothing before it moves.
+  assert.equal(analyzeStrokes(clip(0, true), fps).strokeTimesMS[0], 2000);
+});
+
+test("one-sided: a peak at the edge of a dropout is not a stroke, and far-arm strays do not undo the doubling", () => {
+  // Near wrist deepest at 1, 3 ... 13 s. It vanishes from 5.4 to 6.2 s and
+  // comes back mid-descent, so 6.2 s looks like a peak. The far arm's strays
+  // keep the shared period short enough to let that peak through.
+  const fps = 25;
+  const point = (x, y) => ({ x, y, visibility: 0.99 });
+  const hidden = { x: 0.5, y: 0.5, visibility: 0.1 };
+  const clip = (dropout, straysAtS, flat = false) =>
+    Array.from({ length: 14 * fps }, (_, i) => {
+      const t = i / fps;
+      const bump = dropout && t >= 6.2 && t < 6.6 ? 0.35 * (6.6 - t) : 0;
+      const stray = straysAtS.find((s) => Math.abs(t - s) < 0.5);
+      return {
+        tMS: Math.round(t * 1000),
+        landmarks: dropout && t > 5.4 && t < 6.2 ? null : {
+          l_shoulder: point(0.4, 0.4),
+          r_shoulder: point(0.41, 0.4),
+          l_hip: point(0.6, 0.42),
+          r_hip: point(0.61, 0.42),
+          l_wrist: point(0.4 + 0.2 * Math.sin(Math.PI * t), flat ? 0.45 : 0.45 - 0.08 * Math.cos(Math.PI * t) + bump),
+          r_wrist: stray === undefined ? hidden : point(0.3, 0.45 + 0.08 * Math.cos(Math.PI * (t - stray))),
+        },
+      };
+    });
+
+  for (const [name, frames] of [["dropout", clip(true, [4, 8, 12])], ["strays", clip(false, [4, 8, 12])]]) {
+    const r = analyzeStrokes(frames, fps);
+    assert.equal(r.cycleRegime, true, name);
+    assert.deepEqual(r.events.map((e) => e.tMS), [1000, 3000, 5000, 7000, 9000, 11000, 13000], name);
+    assert.ok(Math.abs(r.rateSpm - 60) < 1e-9, name);
+  }
+
+  // Two tracked peaks set the rhythm, wherever the far arm's stray is, if any.
+  for (const strays of [[], [2], [4]]) {
+    assert.deepEqual(analyzeStrokes(clip(false, strays).slice(5, 120), fps).strokeTimesMS, [1000, 2000, 3000, 4000], `strays ${strays}`);
+  }
+  // A dropout peak must not hide the doubling on a short clip either.
+  assert.deepEqual(analyzeStrokes(clip(true, [4, 8, 12]).slice(50, 215), fps).events.map((e) => e.tMS), [3000, 5000, 7000]);
+  // A tracked arm with no rhythm of its own does not borrow the other's.
+  const sparse = clip(false, [1, 3, 5, 7, 9, 11, 13], true).map((f) => {
+    const off = Math.min(...[1, 7, 13].map((s) => Math.abs(f.tMS / 1000 - s)));
+    const y = 0.45 + (off < 0.5 ? 0.08 * Math.cos(Math.PI * off) : 0);
+    return { ...f, landmarks: { ...f.landmarks, l_wrist: { ...f.landmarks.l_wrist, y } } };
+  });
+  assert.equal(analyzeStrokes(sparse, fps).strokeCount, 14);
+  // No peak at all from the tracked arm: the other arm's events still count.
+  assert.equal(analyzeStrokes(clip(false, [1, 3, 5, 7, 9, 11, 13], true), fps).strokeCount, 14);
 });
